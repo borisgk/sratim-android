@@ -4,14 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.ru9n.sratim.mobile"
+    namespace = "com.rus9n.sratim.mobile"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ru9n.sratim.mobile"
+        applicationId = "com.rus9n.sratim"
         minSdk = 28
         targetSdk = 36
-        versionCode = project.property("VERSION_CODE").toString().toInt()
+        // Form-factor suffix: *1 = mobile, *2 = TV (unique versionCode per AAB under shared applicationId)
+        versionCode = project.property("VERSION_CODE").toString().toInt() * 10 + 1
         versionName = project.property("VERSION_NAME").toString()
     }
 

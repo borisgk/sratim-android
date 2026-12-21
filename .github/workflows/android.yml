@@ -73,7 +73,7 @@ jobs:
       
     - name: Build with Gradle
       # --build-cache uses the Gradle Build Cache for faster builds
-      run: ./gradlew assembleRelease --build-cache -PVERSION_NAME="${{ steps.version.outputs.name }}" -PVERSION_CODE="${{ steps.version.outputs.code }}"
+      run: ./gradlew assembleRelease bundleRelease --build-cache -PVERSION_NAME="${{ steps.version.outputs.name }}" -PVERSION_CODE="${{ steps.version.outputs.code }}"
       env:
         KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
         ALIAS: ${{ secrets.ALIAS }}
@@ -86,6 +86,16 @@ jobs:
         path: |
           app-tv/build/outputs/apk/release/*.apk
           app-mobile/build/outputs/apk/release/*.apk
+
+    - name: Upload Play Store Bundles and R8 Mappings
+      uses: actions/upload-artifact@v7
+      with:
+        name: android-bundles
+        path: |
+          app-tv/build/outputs/bundle/release/*.aab
+          app-mobile/build/outputs/bundle/release/*.aab
+          app-tv/build/outputs/mapping/release/mapping.txt
+          app-mobile/build/outputs/mapping/release/mapping.txt
 
   release:
     needs: build

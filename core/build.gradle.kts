@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.ru9n.sratim.core"
+    namespace = "com.rus9n.sratim.core"
     compileSdk = 36
 
     defaultConfig {
