@@ -116,7 +116,7 @@ class SetupViewModel(
                         _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Error("Server returned success but no session token")) }
                     }
                 } else {
-                    val errorMsg = loginResponse?.error ?: loginResponse?.token?.toString() ?: "Invalid credentials"
+                    val errorMsg = loginResponse?.error ?: loginResponse?.token ?: "Invalid credentials"
                     Log.w("SetupViewModel", "Login failed: $errorMsg")
                     _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Error(errorMsg)) }
                 }

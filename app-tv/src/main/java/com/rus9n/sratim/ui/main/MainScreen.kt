@@ -70,7 +70,10 @@ fun MainScreen(
         if (hasContent && !hasRequestedInitialFocus) {
             hasRequestedInitialFocus = true
             yield()
-            runCatching { firstContentFocusRequester.requestFocus() }
+            try {
+                firstContentFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
         }
     }
 

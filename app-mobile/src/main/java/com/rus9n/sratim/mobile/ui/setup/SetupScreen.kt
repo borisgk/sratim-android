@@ -3,7 +3,8 @@ package com.rus9n.sratim.mobile.ui.setup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
@@ -11,8 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.rus9n.sratim.core.viewmodel.ConnectionResult
 import com.rus9n.sratim.core.viewmodel.SetupUiState
@@ -171,17 +170,28 @@ fun PasswordStep(
     onNext: () -> Unit,
     onBack: () -> Unit
 ) {
+    val passwordState = rememberTextFieldState(initialText = uiState.password)
+    val latestPassword by rememberUpdatedState(uiState.password)
+    LaunchedEffect(passwordState) {
+        snapshotFlow { passwordState.text.toString() }.collect { current ->
+            if (current != latestPassword) {
+                onValueChange(current)
+            }
+        }
+    }
+    LaunchedEffect(uiState.password) {
+        if (passwordState.text.toString() != uiState.password) {
+            passwordState.setTextAndPlaceCursorAtEnd(uiState.password)
+        }
+    }
+
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text = "Finalize", style = MaterialTheme.typography.titleLarge)
         Spacer(modifier = Modifier.height(16.dp))
-        OutlinedTextField(
-            value = uiState.password,
-            onValueChange = onValueChange,
+        OutlinedSecureTextField(
+            state = passwordState,
             label = { Text("Password") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+            modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(16.dp))
 

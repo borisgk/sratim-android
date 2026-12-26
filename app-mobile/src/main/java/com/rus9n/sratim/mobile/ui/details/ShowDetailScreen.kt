@@ -171,7 +171,7 @@ fun SeasonSelector(
     val selectedIndex = remember(seasons, selectedSeason) {
         selectedSeason?.let { seasons.indexOf(it) }?.takeIf { it >= 0 } ?: 0
     }
-    ScrollableTabRow(
+    PrimaryScrollableTabRow(
         selectedTabIndex = selectedIndex,
         edgePadding = 16.dp,
         containerColor = Color.Black,

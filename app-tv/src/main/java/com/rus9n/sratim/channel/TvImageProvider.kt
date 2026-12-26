@@ -65,7 +65,7 @@ class TvImageProvider : ContentProvider() {
                         Log.w(TAG, "Failed to download $fullUrl: HTTP ${response.code}")
                         return null
                     }
-                    val body = response.body ?: return null
+                    val body = response.body
                     val tempFile = File(cacheDir, "$cacheKey.tmp")
                     FileOutputStream(tempFile).use { out ->
                         body.byteStream().copyTo(out)

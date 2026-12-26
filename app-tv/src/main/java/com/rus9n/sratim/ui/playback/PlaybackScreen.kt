@@ -338,7 +338,10 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                         if (nextUp == null || !pv.containsDescendant(nextUp)) {
                             if (native.action == KeyEvent.ACTION_DOWN) {
                                 pv.showController()
-                                runCatching { audioButtonFocusRequester.requestFocus() }
+                                try {
+                                    audioButtonFocusRequester.requestFocus()
+                                } catch (_: Exception) {
+                                }
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -539,7 +542,10 @@ private fun TvAudioTrackDialog(
         yield()
         val targetIdx = tracks.indexOfFirst { it.id == selectedTrackId }.coerceAtLeast(0)
         if (targetIdx in itemFocusRequesters.indices) {
-            runCatching { itemFocusRequesters[targetIdx].requestFocus() }
+            try {
+                itemFocusRequesters[targetIdx].requestFocus()
+            } catch (_: Exception) {
+            }
         }
     }
 

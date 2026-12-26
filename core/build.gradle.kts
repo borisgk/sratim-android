@@ -4,7 +4,11 @@ plugins {
 
 android {
     namespace = "com.rus9n.sratim.core"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         minSdk = 28

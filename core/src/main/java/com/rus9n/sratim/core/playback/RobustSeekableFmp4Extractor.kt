@@ -10,6 +10,7 @@ import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.text.SubtitleParser
 
 /**
  * A wrapper around FragmentedMp4Extractor that handles seeking into fMP4 streams.
@@ -21,7 +22,10 @@ class RobustSeekableFmp4Extractor(
     private val knownFileSizeBytes: Long
 ) : Extractor {
 
-    private val fmp4Extractor = FragmentedMp4Extractor()
+    private val fmp4Extractor = FragmentedMp4Extractor(
+        SubtitleParser.Factory.UNSUPPORTED,
+        FragmentedMp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA
+    )
     
     private var isSyncing = false
     private var seekTimeUs = 0L
