@@ -114,7 +114,7 @@ fun MainScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Recently Watched",
+                            text = "Continue Watching",
                             style = MaterialTheme.typography.displayMedium,
                         )
                         SettingsHeaderButton(

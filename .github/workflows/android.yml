@@ -154,26 +154,13 @@ jobs:
       with:
         name: android-bundles
 
-    - name: Upload Mobile AAB to Google Play (Internal Testing)
+    - name: Upload AABs to Google Play (Internal Testing)
       if: steps.play_auth.outputs.enabled == 'true'
       uses: r0adkll/upload-google-play@v1
       with:
         serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         packageName: com.rus9n.sratim
-        releaseName: "${{ needs.build.outputs.version_name }} (Mobile)"
-        releaseFiles: app-mobile/build/outputs/bundle/release/*.aab
-        mappingFile: app-mobile/build/outputs/mapping/release/mapping.txt
-        tracks: internal
-        status: completed
-
-    - name: Upload Android TV AAB to Google Play (Internal Testing)
-      if: steps.play_auth.outputs.enabled == 'true'
-      uses: r0adkll/upload-google-play@v1
-      with:
-        serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        packageName: com.rus9n.sratim
-        releaseName: "${{ needs.build.outputs.version_name }} (TV)"
-        releaseFiles: app-tv/build/outputs/bundle/release/*.aab
-        mappingFile: app-tv/build/outputs/mapping/release/mapping.txt
-        tracks: ${{ vars.PLAY_TV_INTERNAL_TRACK || 'tv:internal' }}
-        status: completed
+        releaseName: "${{ needs.build.outputs.version_name }}"
+        releaseFiles: app-mobile/build/outputs/bundle/release/*.aab,app-tv/build/outputs/bundle/release/*.aab
+        track: internal
+        status: ${{ vars.PLAY_RELEASE_STATUS || 'draft' }}

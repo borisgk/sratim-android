@@ -162,8 +162,8 @@ object TvHomeChannelPublisher {
         val appLinkUri = Uri.parse("${BuildConfig.DEEP_LINK_SCHEME}://home")
         val channelBuilder = Channel.Builder()
             .setType(TvContractCompat.Channels.TYPE_PREVIEW)
-            .setDisplayName("Recently Watched")
-            .setDescription("Recently watched movies and shows on Sratim")
+            .setDisplayName("Continue Watching")
+            .setDescription("Continue watching movies and shows on Sratim")
             .setInternalProviderId(CHANNEL_INTERNAL_ID)
             .setAppLinkIntentUri(appLinkUri)
 

@@ -77,7 +77,7 @@ fun MainScreen(
                             contentType = "recently_watched_section",
                         ) {
                             Text(
-                                text = "Recently Watched",
+                                text = "Continue Watching",
                                 style = MaterialTheme.typography.titleLarge,
                                 modifier = Modifier.padding(bottom = 12.dp),
                             )
