@@ -20,8 +20,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -94,11 +92,9 @@ fun AppNavigation(configManager: ConfigManager) {
         popExitTransition = { fadeOut(animationSpec = tween(150)) }
     ) {
         composable("setup") {
-            val vm: SetupViewModel = viewModel(factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return SetupViewModel(context.applicationContext as Application, configManager) as T
-                }
-            })
+            val vm: SetupViewModel = viewModel {
+                SetupViewModel(context.applicationContext as Application, configManager)
+            }
             SetupScreen(
                 viewModel = vm,
                 onComplete = {
@@ -109,11 +105,9 @@ fun AppNavigation(configManager: ConfigManager) {
             )
         }
         composable("settings") {
-            val vm: SetupViewModel = viewModel(factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return SetupViewModel(context.applicationContext as Application, configManager) as T
-                }
-            })
+            val vm: SetupViewModel = viewModel {
+                SetupViewModel(context.applicationContext as Application, configManager)
+            }
             SetupScreen(
                 viewModel = vm,
                 isSettings = true,
@@ -126,11 +120,9 @@ fun AppNavigation(configManager: ConfigManager) {
             )
         }
         composable("main") {
-            val vm: MainViewModel = viewModel(factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return MainViewModel(context.applicationContext as Application, configManager) as T
-                }
-            })
+            val vm: MainViewModel = viewModel {
+                MainViewModel(context.applicationContext as Application, configManager)
+            }
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -163,11 +155,9 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("libraryId") { type = NavType.IntType })
         ) { backStackEntry ->
             val libraryId = backStackEntry.arguments?.getInt("libraryId") ?: 0
-            val vm: LibraryViewModel = viewModel(key = "library_$libraryId", factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return LibraryViewModel(context.applicationContext as Application, configManager, libraryId) as T
-                }
-            })
+            val vm: LibraryViewModel = viewModel(key = "library_$libraryId") {
+                LibraryViewModel(context.applicationContext as Application, configManager, libraryId)
+            }
             LibraryScreen(
                 viewModel = vm,
                 onItemClick = { id, type ->
@@ -185,11 +175,9 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("showId") { type = NavType.IntType })
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
-            val vm: ShowDetailViewModel = viewModel(key = "show_$showId", factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return ShowDetailViewModel(context.applicationContext as Application, configManager, showId) as T
-                }
-            })
+            val vm: ShowDetailViewModel = viewModel(key = "show_$showId") {
+                ShowDetailViewModel(context.applicationContext as Application, configManager, showId)
+            }
             ShowDetailScreen(
                 viewModel = vm,
                 onEpisodeClick = { episodeId ->
@@ -203,11 +191,9 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("movieId") { type = NavType.IntType })
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
-            val vm: MovieDetailViewModel = viewModel(key = "movie_$movieId", factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return MovieDetailViewModel(context.applicationContext as Application, configManager, movieId) as T
-                }
-            })
+            val vm: MovieDetailViewModel = viewModel(key = "movie_$movieId") {
+                MovieDetailViewModel(context.applicationContext as Application, configManager, movieId)
+            }
             MovieDetailScreen(
                 viewModel = vm,
                 onPlayClick = { id ->
@@ -221,11 +207,13 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("movieId") { type = NavType.IntType })
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
-            val vm: PlaybackViewModel = viewModel(key = "playback_movie_$movieId", factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return PlaybackViewModel(application = context.applicationContext as Application, configManager = configManager, movieId = movieId) as T
-                }
-            })
+            val vm: PlaybackViewModel = viewModel(key = "playback_movie_$movieId") {
+                PlaybackViewModel(
+                    application = context.applicationContext as Application,
+                    configManager = configManager,
+                    movieId = movieId
+                )
+            }
             PlaybackScreen(viewModel = vm)
         }
         composable(
@@ -237,16 +225,14 @@ fun AppNavigation(configManager: ConfigManager) {
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
             val episodeId = backStackEntry.arguments?.getInt("episodeId") ?: 0
-            val vm: PlaybackViewModel = viewModel(key = "playback_episode_$episodeId", factory = object : ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return PlaybackViewModel(
-                        application = context.applicationContext as Application,
-                        configManager = configManager,
-                        showId = showId,
-                        episodeId = episodeId
-                    ) as T
-                }
-            })
+            val vm: PlaybackViewModel = viewModel(key = "playback_episode_$episodeId") {
+                PlaybackViewModel(
+                    application = context.applicationContext as Application,
+                    configManager = configManager,
+                    showId = showId,
+                    episodeId = episodeId
+                )
+            }
             PlaybackScreen(viewModel = vm)
         }
     }
