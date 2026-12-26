@@ -14,6 +14,8 @@ android {
         // Form-factor suffix: *1 = mobile, *2 = TV (unique versionCode per AAB under shared applicationId)
         versionCode = project.property("VERSION_CODE").toString().toInt() * 10 + 2
         versionName = project.property("VERSION_NAME").toString()
+        manifestPlaceholders["deepLinkScheme"] = "sratim"
+        buildConfigField("String", "DEEP_LINK_SCHEME", "\"sratim\"")
     }
 
     buildFeatures {
@@ -33,6 +35,10 @@ android {
     buildTypes {
         debug {
             isDefault = true
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            manifestPlaceholders["deepLinkScheme"] = "sratim-debug"
+            buildConfigField("String", "DEEP_LINK_SCHEME", "\"sratim-debug\"")
         }
 
         release {

@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun parseDeepLinkRoute(uri: Uri?): String? {
-    if (uri == null || uri.scheme != "sratim") return null
+    if (uri == null || uri.scheme != BuildConfig.DEEP_LINK_SCHEME) return null
     val host = uri.host ?: return null
     val segments = uri.pathSegments.orEmpty()
     if (host == "playback") {

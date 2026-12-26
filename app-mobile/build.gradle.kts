@@ -33,6 +33,8 @@ android {
     buildTypes {
         debug {
             isDefault = true
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
 
         release {

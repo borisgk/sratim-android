@@ -12,6 +12,7 @@ import androidx.tvprovider.media.tv.ChannelLogoUtils
 import androidx.tvprovider.media.tv.PreviewProgram
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
+import com.rus9n.sratim.BuildConfig
 import com.rus9n.sratim.R
 import com.rus9n.sratim.core.data.ConfigManager
 import com.rus9n.sratim.core.network.NetworkClient
@@ -158,7 +159,7 @@ object TvHomeChannelPublisher {
             }
         }
 
-        val appLinkUri = Uri.parse("sratim://home")
+        val appLinkUri = Uri.parse("${BuildConfig.DEEP_LINK_SCHEME}://home")
         val channelBuilder = Channel.Builder()
             .setType(TvContractCompat.Channels.TYPE_PREVIEW)
             .setDisplayName("Recently Watched")
@@ -445,10 +446,11 @@ object TvHomeChannelPublisher {
     }
 
     private fun buildDeepLinkUri(item: RecentlyWatchedUiModel): Uri {
+        val scheme = BuildConfig.DEEP_LINK_SCHEME
         return if (item.type == "episode" && item.showId != null) {
-            Uri.parse("sratim://playback/show/${item.showId}/episode/${item.id}")
+            Uri.parse("$scheme://playback/show/${item.showId}/episode/${item.id}")
         } else {
-            Uri.parse("sratim://playback/movie/${item.id}")
+            Uri.parse("$scheme://playback/movie/${item.id}")
         }
     }
 
