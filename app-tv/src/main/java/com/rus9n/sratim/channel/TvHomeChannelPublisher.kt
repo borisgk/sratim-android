@@ -39,8 +39,9 @@ object TvHomeChannelPublisher {
     private var lastPublishedSignature: Int? = null
 
     /**
-     * Fetches the latest Recently Watched items from Sratim API and publishes them
-     * to the Android TV / Google TV Home screen (used by boot/system broadcast receiver).
+     * Fetches the latest Recently Watched items from the currently active Sratim server
+     * and publishes them to the Android TV / Google TV Home screen (used by boot/system broadcast receiver).
+     * Inactive servers are never contacted.
      */
     suspend fun fetchAndPublish(context: Context) = withContext(Dispatchers.IO) {
         try {
@@ -48,7 +49,8 @@ object TvHomeChannelPublisher {
             val configManager = ConfigManager(appContext)
             val config = configManager.configFlow.first()
             if (!config.isValid) {
-                Log.d(TAG, "Config not valid yet, skipping channel publish")
+                Log.d(TAG, "No valid active server configured, clearing TV channel programs")
+                clearAllPrograms(appContext)
                 return@withContext
             }
 
@@ -60,7 +62,7 @@ object TvHomeChannelPublisher {
                 val items = response.body()?.items.orEmpty().map { item ->
                     toUiModel(item, serverBaseUrl)
                 }
-                publishRecentlyWatched(appContext, items)
+                publishRecentlyWatched(appContext, items, config.id)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to fetch and publish TV channel", e)
@@ -68,17 +70,18 @@ object TvHomeChannelPublisher {
     }
 
     /**
-     * Publishes a list of [RecentlyWatchedUiModel] items to the Sratim default TV channel
-     * and the system Watch Next (Continue Watching) row, skipping redundant SQLite writes
-     * if the item list and rounded progress values have not changed.
+     * Publishes a list of [RecentlyWatchedUiModel] items for the active [serverId]
+     * to the Sratim default TV channel and the system Watch Next (Continue Watching) row,
+     * skipping redundant SQLite writes if neither the active server nor the rounded progress values changed.
      */
     suspend fun publishRecentlyWatched(
         context: Context,
-        items: List<RecentlyWatchedUiModel>
+        items: List<RecentlyWatchedUiModel>,
+        serverId: String = ""
     ) = withContext(Dispatchers.IO) {
         publishMutex.withLock {
             try {
-                val signature = computeSignature(items)
+                val signature = computeSignature(serverId, items)
                 if (lastPublishedSignature == signature) {
                     return@withLock
                 }
@@ -89,18 +92,38 @@ object TvHomeChannelPublisher {
                     return@withLock
                 }
 
-                updateChannelPrograms(context, channelId, items)
-                updateWatchNextPrograms(context, items)
+                updateChannelPrograms(context, channelId, serverId, items)
+                updateWatchNextPrograms(context, serverId, items)
                 lastPublishedSignature = signature
-                Log.d(TAG, "Published ${items.size} items to TV channel $channelId and Watch Next")
+                Log.d(TAG, "Published ${items.size} items for server '$serverId' to TV channel $channelId and Watch Next")
             } catch (e: Exception) {
                 Log.e(TAG, "Error publishing recently watched to TV home screen", e)
             }
         }
     }
 
-    private fun computeSignature(items: List<RecentlyWatchedUiModel>): Int {
-        var hash = items.size
+    /**
+     * Clears all Sratim PreviewPrograms and WatchNextPrograms when the last server is removed.
+     */
+    suspend fun clearAllPrograms(context: Context) = withContext(Dispatchers.IO) {
+        publishMutex.withLock {
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val channelId = prefs.getLong(KEY_CHANNEL_ID, -1L)
+                if (channelId != -1L) {
+                    updateChannelPrograms(context, channelId, "", emptyList())
+                }
+                updateWatchNextPrograms(context, "", emptyList())
+                lastPublishedSignature = null
+            } catch (e: Exception) {
+                Log.w(TAG, "Error clearing TV home screen programs", e)
+            }
+        }
+    }
+
+    private fun computeSignature(serverId: String, items: List<RecentlyWatchedUiModel>): Int {
+        var hash = serverId.hashCode()
+        hash = 31 * hash + items.size
         for (item in items) {
             hash = 31 * hash + item.id
             hash = 31 * hash + item.type.hashCode()
@@ -224,6 +247,7 @@ object TvHomeChannelPublisher {
     private fun updateChannelPrograms(
         context: Context,
         channelId: Long,
+        serverId: String,
         items: List<RecentlyWatchedUiModel>
     ) {
         val existingIds = mutableListOf<Long>()
@@ -259,7 +283,7 @@ object TvHomeChannelPublisher {
         items.forEachIndexed { index, item ->
             try {
                 val weight = (items.size - index) * 10
-                val internalId = "${item.type}_${item.id}"
+                val internalId = "${serverId}_${item.type}_${item.id}"
                 val deepLinkUri = buildDeepLinkUri(item)
 
                 val displayTitle = if (item.type == "episode" && !item.showTitle.isNullOrBlank()) {
@@ -277,7 +301,7 @@ object TvHomeChannelPublisher {
 
                 val hasBackdrop = item.backdropUrl.isNotEmpty()
                 val rawUrl = if (hasBackdrop) item.backdropUrl else item.posterUrl.replace("/w185/", "/w500/")
-                val artUri = toContentProviderUri(rawUrl)
+                val artUri = toContentProviderUri(serverId, rawUrl)
                 val aspectRatio = if (hasBackdrop) {
                     TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9
                 } else {
@@ -331,6 +355,7 @@ object TvHomeChannelPublisher {
 
     private fun updateWatchNextPrograms(
         context: Context,
+        serverId: String,
         items: List<RecentlyWatchedUiModel>
     ) {
         val existingIds = mutableListOf<Long>()
@@ -366,7 +391,7 @@ object TvHomeChannelPublisher {
         val now = System.currentTimeMillis()
         items.filter { it.progressPercent in 1f..95f }.take(10).forEachIndexed { index, item ->
             try {
-                val internalId = "${item.type}_${item.id}"
+                val internalId = "${serverId}_${item.type}_${item.id}"
                 val deepLinkUri = buildDeepLinkUri(item)
 
                 val displayTitle = if (item.type == "episode" && !item.showTitle.isNullOrBlank()) {
@@ -384,7 +409,7 @@ object TvHomeChannelPublisher {
 
                 val hasBackdrop = item.backdropUrl.isNotEmpty()
                 val rawUrl = if (hasBackdrop) item.backdropUrl else item.posterUrl.replace("/w185/", "/w500/")
-                val artUri = toContentProviderUri(rawUrl)
+                val artUri = toContentProviderUri(serverId, rawUrl)
                 val aspectRatio = if (hasBackdrop) {
                     TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9
                 } else {
@@ -436,11 +461,11 @@ object TvHomeChannelPublisher {
         }
     }
 
-    private fun toContentProviderUri(rawUrl: String): Uri? {
+    private fun toContentProviderUri(serverId: String, rawUrl: String): Uri? {
         if (rawUrl.isEmpty()) return null
         val imagesIdx = rawUrl.indexOf("images/")
         if (imagesIdx != -1) {
-            return TvImageProvider.buildImageUri(rawUrl.substring(imagesIdx))
+            return TvImageProvider.buildImageUri(serverId, rawUrl.substring(imagesIdx))
         }
         return Uri.parse(rawUrl)
     }

@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rus9n.sratim.core.data.Config
 import com.rus9n.sratim.core.data.ConfigManager
+import com.rus9n.sratim.core.data.MultiServerState
 import com.rus9n.sratim.core.data.SratimDataCache
 import com.rus9n.sratim.core.network.LoginRequest
 import com.rus9n.sratim.core.network.NetworkClient
@@ -13,13 +14,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
+
+enum class SetupMode {
+    SERVER_LIST,
+    WIZARD
+}
 
 data class SetupUiState(
+    val mode: SetupMode = SetupMode.WIZARD,
+    val servers: List<Config> = emptyList(),
+    val serverLabels: Map<String, String> = emptyMap(),
+    val activeServerId: String = "",
+    val editingServerId: String? = null,
+    val launchedDirectlyIntoWizard: Boolean = false,
     val currentStep: Int = 0,
+    val displayName: String = "",
     val serverUrl: String = "",
     val username: String = "",
     val password: String = "",
@@ -37,25 +50,113 @@ sealed class ConnectionResult {
 
 class SetupViewModel(
     private val application: Application,
-    private val configManager: ConfigManager
+    private val configManager: ConfigManager,
+    private val isSettings: Boolean = false,
+    private val startInAddMode: Boolean = false
 ) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(SetupUiState())
+    private val _uiState = MutableStateFlow(
+        SetupUiState(
+            mode = if (isSettings && !startInAddMode) SetupMode.SERVER_LIST else SetupMode.WIZARD,
+            launchedDirectlyIntoWizard = !isSettings || startInAddMode
+        )
+    )
     val uiState: StateFlow<SetupUiState> = _uiState.asStateFlow()
+
+    private var hasInitializedMode = false
 
     init {
         viewModelScope.launch {
-            val existing = withContext(Dispatchers.IO) { configManager.configFlow.first() }
-            if (existing.serverUrl.isNotBlank() || existing.username.isNotBlank()) {
+            configManager.multiServerStateFlow.collect { state ->
+                val labels = buildLabelMap(state)
                 _uiState.update { current ->
+                    val nextMode = when {
+                        !hasInitializedMode -> {
+                            hasInitializedMode = true
+                            if (isSettings && !startInAddMode && state.servers.isNotEmpty()) {
+                                SetupMode.SERVER_LIST
+                            } else {
+                                SetupMode.WIZARD
+                            }
+                        }
+                        current.mode == SetupMode.SERVER_LIST && state.servers.isEmpty() -> {
+                            SetupMode.WIZARD
+                        }
+                        else -> current.mode
+                    }
                     current.copy(
-                        serverUrl = current.serverUrl.ifBlank { existing.serverUrl },
-                        username = current.username.ifBlank { existing.username },
-                        password = current.password.ifBlank { existing.password }
+                        mode = nextMode,
+                        servers = state.servers,
+                        serverLabels = labels,
+                        activeServerId = state.activeConfig.id
                     )
                 }
             }
         }
+    }
+
+    private fun buildLabelMap(state: MultiServerState): Map<String, String> {
+        return state.servers.associate { cfg -> cfg.id to state.displayLabel(cfg) }
+    }
+
+    fun startAddServer() {
+        _uiState.update {
+            it.copy(
+                mode = SetupMode.WIZARD,
+                editingServerId = null,
+                launchedDirectlyIntoWizard = false,
+                currentStep = 0,
+                displayName = "",
+                serverUrl = "",
+                username = "",
+                password = "",
+                token = "",
+                testResult = null
+            )
+        }
+    }
+
+    fun startEditServer(serverId: String) {
+        val target = _uiState.value.servers.firstOrNull { it.id == serverId } ?: return
+        _uiState.update {
+            it.copy(
+                mode = SetupMode.WIZARD,
+                editingServerId = target.id,
+                launchedDirectlyIntoWizard = false,
+                currentStep = 0,
+                displayName = target.name,
+                serverUrl = target.serverUrl,
+                username = target.username,
+                password = target.password,
+                token = target.token,
+                testResult = null
+            )
+        }
+    }
+
+    fun selectActiveServer(serverId: String) {
+        if (serverId.isBlank()) return
+        viewModelScope.launch {
+            configManager.setActiveServer(serverId)
+        }
+    }
+
+    fun deleteServer(serverId: String) {
+        if (serverId.isBlank()) return
+        viewModelScope.launch {
+            val wasActive = _uiState.value.activeServerId == serverId
+            val hasRemaining = configManager.removeServer(serverId)
+            if (wasActive || !hasRemaining) {
+                if (!hasRemaining) {
+                    SratimDataCache.clearAll()
+                }
+                NetworkClient.invalidateCaches()
+            }
+        }
+    }
+
+    fun onDisplayNameChange(value: String) {
+        _uiState.update { it.copy(displayName = value) }
     }
 
     fun onServerUrlChange(value: String) {
@@ -82,6 +183,32 @@ class SetupViewModel(
         if (_uiState.value.currentStep > 0) {
             _uiState.update { it.copy(currentStep = it.currentStep - 1, testResult = null) }
         }
+    }
+
+    /**
+     * Handles system/UI Back from the wizard or list. Returns `true` if handled internally
+     * (e.g. stepping back in wizard or returning from wizard to the Settings server list),
+     * or `false` if the caller should pop the Settings route.
+     */
+    fun handleBack(): Boolean {
+        val state = _uiState.value
+        if (state.mode == SetupMode.WIZARD) {
+            if (state.currentStep > 0) {
+                previousStep()
+                return true
+            }
+            if (isSettings && !state.launchedDirectlyIntoWizard && state.servers.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        mode = SetupMode.SERVER_LIST,
+                        editingServerId = null,
+                        testResult = null
+                    )
+                }
+                return true
+            }
+        }
+        return false
     }
 
     fun testConnection() {
@@ -126,27 +253,29 @@ class SetupViewModel(
         }
     }
 
-    fun logout() {
-        viewModelScope.launch {
-            SratimDataCache.clearAll()
-            NetworkClient.invalidateCaches()
-            configManager.clearConfig()
-        }
-    }
-
     private fun saveConfig() {
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
+            val state = _uiState.value
+            val configId = state.editingServerId ?: UUID.randomUUID().toString()
             val config = Config(
-                serverUrl = _uiState.value.serverUrl,
-                username = _uiState.value.username,
-                password = _uiState.value.password,
-                token = _uiState.value.token
+                id = configId,
+                name = state.displayName.trim(),
+                serverUrl = state.serverUrl.trim(),
+                username = state.username.trim(),
+                password = state.password,
+                token = state.token
             )
             SratimDataCache.ensureSession(config)
             NetworkClient.invalidateCaches()
-            configManager.saveConfig(config)
-            _uiState.update { it.copy(isSaving = false, isComplete = true) }
+            configManager.saveServer(config, setActive = true)
+            _uiState.update {
+                it.copy(
+                    isSaving = false,
+                    editingServerId = null,
+                    isComplete = true
+                )
+            }
         }
     }
 }

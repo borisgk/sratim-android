@@ -125,11 +125,14 @@ fun AppNavigation(
     LaunchedEffect(resolvedConfig.isValid, pendingDeepLink) {
         val currentRoute = navController.currentDestination?.route
 
-        if (!resolvedConfig.isValid && currentRoute != "setup") {
-            navController.navigate("setup") {
-                popUpTo(0) { inclusive = true }
+        if (!resolvedConfig.isValid) {
+            TvHomeChannelPublisher.clearAllPrograms(context.applicationContext)
+            if (currentRoute != "setup") {
+                navController.navigate("setup") {
+                    popUpTo(0) { inclusive = true }
+                }
             }
-        } else if (resolvedConfig.isValid) {
+        } else {
             val deepLinkRoute = parseDeepLinkRoute(pendingDeepLink)
             if (deepLinkRoute != null) {
                 onDeepLinkConsumed()
@@ -165,9 +168,23 @@ fun AppNavigation(
                 }
             )
         }
-        composable("settings") {
-            val vm: SetupViewModel = viewModel {
-                SetupViewModel(context.applicationContext as Application, configManager)
+        composable(
+            route = "settings?add={add}",
+            arguments = listOf(
+                navArgument("add") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val startInAddMode = backStackEntry.arguments?.getBoolean("add") ?: false
+            val vm: SetupViewModel = viewModel(key = "settings_add_$startInAddMode") {
+                SetupViewModel(
+                    application = context.applicationContext as Application,
+                    configManager = configManager,
+                    isSettings = true,
+                    startInAddMode = startInAddMode
+                )
             }
             SetupScreen(
                 viewModel = vm,
@@ -196,11 +213,15 @@ fun AppNavigation(
             }
 
             val uiState by vm.uiState.collectAsState()
-            LaunchedEffect(uiState.recentlyWatched) {
-                if (uiState.recentlyWatched.isNotEmpty()) {
+            LaunchedEffect(uiState.activeServerId, uiState.recentlyWatched, uiState.hasFetchedActiveServer) {
+                if (
+                    uiState.activeServerId.isNotEmpty() &&
+                    (uiState.hasFetchedActiveServer || uiState.recentlyWatched.isNotEmpty())
+                ) {
                     TvHomeChannelPublisher.publishRecentlyWatched(
-                        context.applicationContext,
-                        uiState.recentlyWatched
+                        context = context.applicationContext,
+                        items = uiState.recentlyWatched,
+                        serverId = uiState.activeServerId
                     )
                 }
             }
@@ -217,7 +238,10 @@ fun AppNavigation(
                     }
                 },
                 onSettingsClick = {
-                    navController.navigate("settings")
+                    navController.navigate("settings?add=false")
+                },
+                onAddServerClick = {
+                    navController.navigate("settings?add=true")
                 }
             )
         }
@@ -226,7 +250,8 @@ fun AppNavigation(
             arguments = listOf(navArgument("libraryId") { type = NavType.IntType })
         ) { backStackEntry ->
             val libraryId = backStackEntry.arguments?.getInt("libraryId") ?: 0
-            val vm: LibraryViewModel = viewModel(key = "library_$libraryId") {
+            val activeKey = resolvedConfig.id
+            val vm: LibraryViewModel = viewModel(key = "library_${activeKey}_$libraryId") {
                 LibraryViewModel(context.applicationContext as Application, configManager, libraryId)
             }
             LibraryScreen(
@@ -245,7 +270,8 @@ fun AppNavigation(
             arguments = listOf(navArgument("showId") { type = NavType.IntType })
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
-            val vm: ShowDetailViewModel = viewModel(key = "show_$showId") {
+            val activeKey = resolvedConfig.id
+            val vm: ShowDetailViewModel = viewModel(key = "show_${activeKey}_$showId") {
                 ShowDetailViewModel(context.applicationContext as Application, configManager, showId)
             }
             ShowDetailScreen(
@@ -260,7 +286,8 @@ fun AppNavigation(
             arguments = listOf(navArgument("movieId") { type = NavType.IntType })
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
-            val vm: MovieDetailViewModel = viewModel(key = "movie_$movieId") {
+            val activeKey = resolvedConfig.id
+            val vm: MovieDetailViewModel = viewModel(key = "movie_${activeKey}_$movieId") {
                 MovieDetailViewModel(context.applicationContext as Application, configManager, movieId)
             }
             MovieDetailScreen(
@@ -275,7 +302,8 @@ fun AppNavigation(
             arguments = listOf(navArgument("movieId") { type = NavType.IntType })
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
-            val vm: PlaybackViewModel = viewModel(key = "playback_movie_$movieId") {
+            val activeKey = resolvedConfig.id
+            val vm: PlaybackViewModel = viewModel(key = "playback_movie_${activeKey}_$movieId") {
                 PlaybackViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,
@@ -293,7 +321,8 @@ fun AppNavigation(
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
             val episodeId = backStackEntry.arguments?.getInt("episodeId") ?: 0
-            val vm: PlaybackViewModel = viewModel(key = "playback_episode_$episodeId") {
+            val activeKey = resolvedConfig.id
+            val vm: PlaybackViewModel = viewModel(key = "playback_episode_${activeKey}_$episodeId") {
                 PlaybackViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,

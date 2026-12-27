@@ -1,25 +1,34 @@
 package com.rus9n.sratim.mobile.ui.main
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.viewmodel.MainViewModel
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
+import com.rus9n.sratim.core.viewmodel.ServerChipUiModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,6 +37,7 @@ fun MainScreen(
     onLibraryClick: (Int) -> Unit,
     onItemClick: (id: Int, type: String, showId: Int?) -> Unit = { _, _, _ -> },
     onSettingsClick: () -> Unit = {},
+    onAddServerClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -43,6 +53,13 @@ fun MainScreen(
                     actionIconContentColor = Color.White,
                 ),
                 actions = {
+                    ServerSwitcherPill(
+                        activeLabel = uiState.activeServerLabel,
+                        servers = uiState.servers,
+                        onSelectServer = viewModel::switchServer,
+                        onAddServerClick = onAddServerClick,
+                        onManageServersClick = onSettingsClick,
+                    )
                     IconButton(onClick = viewModel::fetchLibraries) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
@@ -63,7 +80,10 @@ fun MainScreen(
                 ) {
                     Text(text = uiState.error!!, color = MaterialTheme.colorScheme.error)
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = viewModel::fetchLibraries) { Text("Retry") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = viewModel::fetchLibraries) { Text("Retry") }
+                        OutlinedButton(onClick = onSettingsClick) { Text("Manage Servers") }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -116,6 +136,119 @@ fun MainScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ServerSwitcherPill(
+    activeLabel: String,
+    servers: List<ServerChipUiModel>,
+    onSelectServer: (String) -> Unit,
+    onAddServerClick: () -> Unit,
+    onManageServersClick: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(50),
+            color = Color.White.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+            modifier = Modifier.widthIn(max = 160.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF4CAF50)),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = activeLabel,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "Switch server",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            servers.forEach { server ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = server.label,
+                                fontWeight = if (server.isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = server.subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    trailingIcon = if (server.isActive) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Active",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onSelectServer(server.id)
+                    },
+                )
+            }
+
+            if (servers.isNotEmpty()) {
+                HorizontalDivider()
+            }
+
+            DropdownMenuItem(
+                text = { Text("Add Server") },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null)
+                },
+                onClick = {
+                    expanded = false
+                    onAddServerClick()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Manage Servers…") },
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.Settings, contentDescription = null)
+                },
+                onClick = {
+                    expanded = false
+                    onManageServersClick()
+                },
+            )
         }
     }
 }

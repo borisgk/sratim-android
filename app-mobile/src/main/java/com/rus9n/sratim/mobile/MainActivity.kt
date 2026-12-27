@@ -104,9 +104,23 @@ fun AppNavigation(configManager: ConfigManager) {
                 }
             )
         }
-        composable("settings") {
-            val vm: SetupViewModel = viewModel {
-                SetupViewModel(context.applicationContext as Application, configManager)
+        composable(
+            route = "settings?add={add}",
+            arguments = listOf(
+                navArgument("add") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { backStackEntry ->
+            val startInAddMode = backStackEntry.arguments?.getBoolean("add") ?: false
+            val vm: SetupViewModel = viewModel(key = "settings_add_$startInAddMode") {
+                SetupViewModel(
+                    application = context.applicationContext as Application,
+                    configManager = configManager,
+                    isSettings = true,
+                    startInAddMode = startInAddMode
+                )
             }
             SetupScreen(
                 viewModel = vm,
@@ -146,7 +160,10 @@ fun AppNavigation(configManager: ConfigManager) {
                     }
                 },
                 onSettingsClick = {
-                    navController.navigate("settings")
+                    navController.navigate("settings?add=false")
+                },
+                onAddServerClick = {
+                    navController.navigate("settings?add=true")
                 }
             )
         }
@@ -155,7 +172,8 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("libraryId") { type = NavType.IntType })
         ) { backStackEntry ->
             val libraryId = backStackEntry.arguments?.getInt("libraryId") ?: 0
-            val vm: LibraryViewModel = viewModel(key = "library_$libraryId") {
+            val activeKey = resolvedConfig.id
+            val vm: LibraryViewModel = viewModel(key = "library_${activeKey}_$libraryId") {
                 LibraryViewModel(context.applicationContext as Application, configManager, libraryId)
             }
             LibraryScreen(
@@ -175,7 +193,8 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("showId") { type = NavType.IntType })
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
-            val vm: ShowDetailViewModel = viewModel(key = "show_$showId") {
+            val activeKey = resolvedConfig.id
+            val vm: ShowDetailViewModel = viewModel(key = "show_${activeKey}_$showId") {
                 ShowDetailViewModel(context.applicationContext as Application, configManager, showId)
             }
             ShowDetailScreen(
@@ -191,7 +210,8 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("movieId") { type = NavType.IntType })
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
-            val vm: MovieDetailViewModel = viewModel(key = "movie_$movieId") {
+            val activeKey = resolvedConfig.id
+            val vm: MovieDetailViewModel = viewModel(key = "movie_${activeKey}_$movieId") {
                 MovieDetailViewModel(context.applicationContext as Application, configManager, movieId)
             }
             MovieDetailScreen(
@@ -207,7 +227,8 @@ fun AppNavigation(configManager: ConfigManager) {
             arguments = listOf(navArgument("movieId") { type = NavType.IntType })
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
-            val vm: PlaybackViewModel = viewModel(key = "playback_movie_$movieId") {
+            val activeKey = resolvedConfig.id
+            val vm: PlaybackViewModel = viewModel(key = "playback_movie_${activeKey}_$movieId") {
                 PlaybackViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,
@@ -225,7 +246,8 @@ fun AppNavigation(configManager: ConfigManager) {
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
             val episodeId = backStackEntry.arguments?.getInt("episodeId") ?: 0
-            val vm: PlaybackViewModel = viewModel(key = "playback_episode_$episodeId") {
+            val activeKey = resolvedConfig.id
+            val vm: PlaybackViewModel = viewModel(key = "playback_episode_${activeKey}_$episodeId") {
                 PlaybackViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,

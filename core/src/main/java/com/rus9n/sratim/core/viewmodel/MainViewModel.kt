@@ -6,12 +6,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rus9n.sratim.core.data.Config
 import com.rus9n.sratim.core.data.ConfigManager
+import com.rus9n.sratim.core.data.MultiServerState
 import com.rus9n.sratim.core.data.SratimDataCache
 import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.network.LoginRequest
 import com.rus9n.sratim.core.network.NetworkClient
 import com.rus9n.sratim.core.network.RecentlyWatchedItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,10 +41,21 @@ data class RecentlyWatchedUiModel(
     val progressPercent: Float
 )
 
+data class ServerChipUiModel(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val isActive: Boolean
+)
+
 data class MainUiState(
     val isLoading: Boolean = false,
     val libraries: List<Library> = emptyList(),
     val recentlyWatched: List<RecentlyWatchedUiModel> = emptyList(),
+    val servers: List<ServerChipUiModel> = emptyList(),
+    val activeServerId: String = "",
+    val activeServerLabel: String = "Server",
+    val hasFetchedActiveServer: Boolean = false,
     val error: String? = null
 )
 
@@ -58,19 +72,110 @@ class MainViewModel(
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    private var fetchJob: Job? = null
+    private var observedSessionIdentity: String? = null
+
     init {
-        fetchLibraries()
+        observeServerState()
+    }
+
+    private fun observeServerState() {
+        viewModelScope.launch {
+            configManager.multiServerStateFlow.collect { state ->
+                val validServers = state.servers.filter { it.isValid }
+                val active = state.activeConfig
+                val chips = mapServerChips(state, validServers)
+                val activeLabel = if (active.isValid) state.displayLabel(active) else "Server"
+
+                _uiState.update {
+                    it.copy(
+                        servers = chips,
+                        activeServerId = active.id,
+                        activeServerLabel = activeLabel
+                    )
+                }
+
+                if (!active.isValid) {
+                    observedSessionIdentity = null
+                    fetchJob?.cancel()
+                    return@collect
+                }
+
+                val nextIdentity = "${active.id}|${active.serverUrl.trim()}|${active.username.trim()}"
+                val isInitial = observedSessionIdentity == null
+                if (observedSessionIdentity != nextIdentity) {
+                    observedSessionIdentity = nextIdentity
+                    SratimDataCache.ensureSession(active)
+                    if (!isInitial) {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = true,
+                                libraries = emptyList(),
+                                recentlyWatched = emptyList(),
+                                hasFetchedActiveServer = false,
+                                error = null
+                            )
+                        }
+                    }
+                    fetchLibrariesForConfig(active)
+                }
+            }
+        }
+    }
+
+    private fun mapServerChips(
+        state: MultiServerState,
+        validServers: List<Config>
+    ): List<ServerChipUiModel> {
+        val activeId = state.activeConfig.id
+        return validServers.map { cfg ->
+            val label = state.displayLabel(cfg)
+            val subtitle = if (cfg.username.isNotBlank()) {
+                "${cfg.username.trim()} • ${cfg.cleanHost}"
+            } else {
+                cfg.cleanHost
+            }
+            ServerChipUiModel(
+                id = cfg.id,
+                label = label,
+                subtitle = subtitle,
+                isActive = cfg.id == activeId
+            )
+        }
+    }
+
+    fun switchServer(serverId: String) {
+        if (serverId.isBlank() || serverId == _uiState.value.activeServerId) return
+        viewModelScope.launch {
+            configManager.setActiveServer(serverId)
+        }
     }
 
     fun fetchLibraries() {
         viewModelScope.launch {
-            val hasCachedData = _uiState.value.libraries.isNotEmpty()
-            _uiState.update { it.copy(isLoading = !hasCachedData, error = null) }
-
             val config = withContext(Dispatchers.IO) {
                 configManager.configFlow.filter { it.isValid }.first()
             }
+            fetchLibrariesForConfig(config)
+        }
+    }
+
+    private fun fetchLibrariesForConfig(config: Config) {
+        fetchJob?.cancel()
+        fetchJob = viewModelScope.launch {
             SratimDataCache.ensureSession(config)
+            val cachedLibraries = SratimDataCache.getLibraries().orEmpty()
+            val cachedRecent = SratimDataCache.getRecentlyWatched().orEmpty()
+            val hasCachedData = cachedLibraries.isNotEmpty()
+
+            _uiState.update {
+                it.copy(
+                    isLoading = !hasCachedData,
+                    libraries = cachedLibraries,
+                    recentlyWatched = cachedRecent,
+                    error = null
+                )
+            }
 
             val api = withContext(Dispatchers.IO) {
                 NetworkClient.createApi(application, config.serverUrl, config.token)
@@ -90,6 +195,11 @@ class MainViewModel(
                         }
                         libsDeferred.await() to recentDeferred.await()
                     }
+                }
+
+                // Ignore stale results if user switched away while request was in flight
+                if (_uiState.value.activeServerId.isNotEmpty() && _uiState.value.activeServerId != config.id) {
+                    return@launch
                 }
 
                 if (response.code() == 302 || response.code() == 401) {
@@ -115,7 +225,8 @@ class MainViewModel(
                     }
 
                     SratimDataCache.putLibraries(fetchedLibraries)
-                    if (recentResponse?.isSuccessful == true && recentResponse.body()?.success == true) {
+                    val recentSucceeded = recentResponse?.isSuccessful == true && recentResponse.body()?.success == true
+                    if (recentSucceeded) {
                         SratimDataCache.putRecentlyWatched(fetchedRecent)
                     }
 
@@ -124,6 +235,7 @@ class MainViewModel(
                             isLoading = false,
                             libraries = fetchedLibraries,
                             recentlyWatched = fetchedRecent,
+                            hasFetchedActiveServer = recentSucceeded || it.hasFetchedActiveServer,
                             error = null
                         )
                     }
@@ -135,6 +247,8 @@ class MainViewModel(
                 } else {
                     _uiState.update { it.copy(isLoading = false) }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 Log.e("SratimNet", "Exception fetching libraries", e)
                 if (!hasCachedData) {
@@ -163,13 +277,16 @@ class MainViewModel(
                 if (!config.isValid) return@launch
                 val api = NetworkClient.createApi(application, config.serverUrl, config.token) ?: return@launch
                 val recentResponse = api.getRecentlyWatched()
+                if (_uiState.value.activeServerId.isNotEmpty() && _uiState.value.activeServerId != config.id) {
+                    return@launch
+                }
                 if (recentResponse.isSuccessful && recentResponse.body()?.success == true) {
                     val serverBaseUrl = NetworkClient.getBaseUrl(application, config.serverUrl)
                     val mapped = withContext(Dispatchers.Default) {
                         mapRecentlyWatchedItems(recentResponse.body()?.items.orEmpty(), serverBaseUrl)
                     }
                     SratimDataCache.putRecentlyWatched(mapped)
-                    _uiState.update { it.copy(recentlyWatched = mapped) }
+                    _uiState.update { it.copy(recentlyWatched = mapped, hasFetchedActiveServer = true) }
                 }
             } catch (e: Exception) {
                 Log.d("SratimNet", "Silent recently-watched refresh skipped: ${e.message}")
@@ -231,14 +348,18 @@ class MainViewModel(
             val body = response.body()
             val token = body?.token
             if (response.isSuccessful && body?.success == true && !token.isNullOrBlank()) {
-                Log.i("SratimNet", "Auto-login successful, updating token")
-                configManager.updateToken(token)
-                fetchLibraries()
+                Log.i("SratimNet", "Auto-login successful, updating token for server ${config.id}")
+                configManager.updateToken(token, config.id)
+                if (_uiState.value.activeServerId == config.id) {
+                    fetchLibrariesForConfig(config.copy(token = token))
+                }
             } else {
                 val error = body?.error ?: "Invalid credentials"
                 Log.e("SratimNet", "Auto-login failed: $error")
                 handleAuthFailure("Session expired and re-login failed: $error")
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Log.e("SratimNet", "Exception during auto-login", e)
             handleAuthFailure("Auto-login error: ${e.message}")
@@ -247,13 +368,5 @@ class MainViewModel(
 
     private fun handleAuthFailure(message: String) {
         _uiState.update { it.copy(isLoading = false, error = message) }
-    }
-
-    fun logout() {
-        viewModelScope.launch {
-            SratimDataCache.clearAll()
-            NetworkClient.invalidateCaches()
-            configManager.clearConfig()
-        }
     }
 }

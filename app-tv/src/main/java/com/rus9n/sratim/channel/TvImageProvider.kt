@@ -19,16 +19,21 @@ import java.security.MessageDigest
 /**
  * Proxies Sratim artwork (posters and backdrops) via a `content://` URI
  * so that Google TV Launcher (`com.google.android.apps.tv.launcherx`) can load images
- * reliably using the shared HTTP/2 connection pool and size fallback pipeline.
+ * reliably for the **currently active** server using the shared HTTP/2 connection pool
+ * and size fallback pipeline. Inactive servers are never contacted.
  */
 class TvImageProvider : ContentProvider() {
     companion object {
         val AUTHORITY: String = "${BuildConfig.APPLICATION_ID}.tv.images"
         private const val TAG = "TvImageProvider"
 
-        fun buildImageUri(relativePath: String): Uri {
+        fun buildImageUri(serverId: String, relativePath: String): Uri {
             val cleanPath = relativePath.trimStart('/')
-            return Uri.parse("content://$AUTHORITY/$cleanPath")
+            val builder = Uri.parse("content://$AUTHORITY/$cleanPath").buildUpon()
+            if (serverId.isNotBlank()) {
+                builder.appendQueryParameter("srv", serverId)
+            }
+            return builder.build()
         }
     }
 
@@ -40,23 +45,36 @@ class TvImageProvider : ContentProvider() {
         val relativePath = uri.path?.trimStart('/') ?: return null
         if (relativePath.isEmpty()) return null
 
+        val requestedServerId = uri.getQueryParameter("srv").orEmpty()
+
+        val activeConfig = try {
+            runBlocking {
+                ConfigManager(appContext).configFlow.first()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read active config", e)
+            return null
+        }
+
+        if (!activeConfig.isValid) return null
+
+        // Strict active-server isolation: never serve or fetch artwork for an inactive server URI
+        if (requestedServerId.isNotBlank() && activeConfig.id.isNotBlank() && requestedServerId != activeConfig.id) {
+            return null
+        }
+
         val cacheDir = File(appContext.cacheDir, "tv_channel_art").apply { mkdirs() }
-        val cacheKey = sha256(relativePath)
+        val cacheKey = sha256("${activeConfig.id}|${activeConfig.serverUrl.trim()}|$relativePath")
         val cachedFile = File(cacheDir, "$cacheKey.jpg")
 
         if (!cachedFile.exists() || cachedFile.length() == 0L) {
             try {
-                val config = runBlocking {
-                    ConfigManager(appContext).configFlow.first()
-                }
-                if (!config.isValid) return null
-
-                val baseUrl = NetworkClient.getBaseUrl(appContext, config.serverUrl)
+                val baseUrl = NetworkClient.getBaseUrl(appContext, activeConfig.serverUrl)
                 val fullUrl = "$baseUrl$relativePath"
 
                 val requestBuilder = Request.Builder().url(fullUrl)
-                if (config.token.isNotBlank()) {
-                    requestBuilder.header("Cookie", "session=${config.token.trim()}")
+                if (activeConfig.token.isNotBlank()) {
+                    requestBuilder.header("Cookie", "session=${activeConfig.token.trim()}")
                 }
 
                 val client = NetworkClient.getImageOkHttpClient(appContext)
@@ -83,7 +101,11 @@ class TvImageProvider : ContentProvider() {
             }
         }
 
-        return ParcelFileDescriptor.open(cachedFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        return if (cachedFile.exists() && cachedFile.length() > 0L) {
+            ParcelFileDescriptor.open(cachedFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        } else {
+            null
+        }
     }
 
     override fun getType(uri: Uri): String = "image/jpeg"
@@ -108,7 +130,7 @@ class TvImageProvider : ContentProvider() {
     ): Int = 0
 
     private fun sha256(input: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
     }
 }

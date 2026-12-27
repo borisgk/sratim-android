@@ -1,6 +1,12 @@
 package com.rus9n.sratim.ui.main
 
+import android.view.KeyEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,16 +18,25 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -32,11 +47,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
@@ -49,6 +67,7 @@ import coil.compose.AsyncImage
 import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.viewmodel.MainViewModel
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
+import com.rus9n.sratim.core.viewmodel.ServerChipUiModel
 import kotlinx.coroutines.yield
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -58,16 +77,23 @@ fun MainScreen(
     onLibraryClick: (Int) -> Unit,
     onItemClick: (id: Int, type: String, showId: Int?) -> Unit = { _, _, _ -> },
     onSettingsClick: () -> Unit = {},
+    onAddServerClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val scrollState = rememberScrollState()
     val firstContentFocusRequester = remember { FocusRequester() }
+    val serverSwitcherFocusRequester = remember { FocusRequester() }
     val settingsFocusRequester = remember { FocusRequester() }
     var hasRequestedInitialFocus by rememberSaveable { mutableStateOf(false) }
+    var showServerSwitcherModal by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.activeServerId) {
+        hasRequestedInitialFocus = false
+    }
 
     val hasContent = uiState.recentlyWatched.isNotEmpty() || uiState.libraries.isNotEmpty()
-    LaunchedEffect(hasContent) {
-        if (hasContent && !hasRequestedInitialFocus) {
+    LaunchedEffect(hasContent, uiState.activeServerId) {
+        if (hasContent && !hasRequestedInitialFocus && !showServerSwitcherModal) {
             hasRequestedInitialFocus = true
             yield()
             try {
@@ -91,11 +117,14 @@ fun MainScreen(
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(bottom = 16.dp),
                 )
-                Row {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Button(onClick = viewModel::fetchLibraries) {
                         Text("Retry")
                     }
-                    Spacer(modifier = Modifier.width(16.dp))
+                    ServerSwitcherHeaderButton(
+                        activeLabel = uiState.activeServerLabel,
+                        onClick = { showServerSwitcherModal = true },
+                    )
                     Button(onClick = onSettingsClick) {
                         Text("Settings")
                     }
@@ -120,18 +149,20 @@ fun MainScreen(
                             text = "Continue Watching",
                             style = MaterialTheme.typography.displayMedium,
                         )
-                        SettingsHeaderButton(
-                            onClick = onSettingsClick,
-                            modifier = Modifier
-                                .focusRequester(settingsFocusRequester)
-                                .focusProperties { down = firstContentFocusRequester },
+                        HeaderActionRow(
+                            activeServerLabel = uiState.activeServerLabel,
+                            onServerSwitcherClick = { showServerSwitcherModal = true },
+                            onSettingsClick = onSettingsClick,
+                            serverSwitcherFocusRequester = serverSwitcherFocusRequester,
+                            settingsFocusRequester = settingsFocusRequester,
+                            firstContentFocusRequester = firstContentFocusRequester,
                         )
                     }
 
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 48.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.focusProperties { up = settingsFocusRequester },
+                        modifier = Modifier.focusProperties { up = serverSwitcherFocusRequester },
                     ) {
                         itemsIndexed(
                             items = uiState.recentlyWatched,
@@ -165,11 +196,13 @@ fun MainScreen(
                         style = MaterialTheme.typography.displayMedium,
                     )
                     if (uiState.recentlyWatched.isEmpty()) {
-                        SettingsHeaderButton(
-                            onClick = onSettingsClick,
-                            modifier = Modifier
-                                .focusRequester(settingsFocusRequester)
-                                .focusProperties { down = firstContentFocusRequester },
+                        HeaderActionRow(
+                            activeServerLabel = uiState.activeServerLabel,
+                            onServerSwitcherClick = { showServerSwitcherModal = true },
+                            onSettingsClick = onSettingsClick,
+                            serverSwitcherFocusRequester = serverSwitcherFocusRequester,
+                            settingsFocusRequester = settingsFocusRequester,
+                            firstContentFocusRequester = firstContentFocusRequester,
                         )
                     }
                 }
@@ -179,7 +212,7 @@ fun MainScreen(
                     contentPadding = PaddingValues(horizontal = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = if (!hasRecent) {
-                        Modifier.focusProperties { up = settingsFocusRequester }
+                        Modifier.focusProperties { up = serverSwitcherFocusRequester }
                     } else {
                         Modifier
                     },
@@ -203,6 +236,240 @@ fun MainScreen(
                         )
                     }
                 }
+            }
+        }
+
+        if (showServerSwitcherModal) {
+            TvServerSwitcherModal(
+                servers = uiState.servers,
+                onSelectServer = { serverId ->
+                    showServerSwitcherModal = false
+                    viewModel.switchServer(serverId)
+                },
+                onAddServer = {
+                    showServerSwitcherModal = false
+                    onAddServerClick()
+                },
+                onManageServers = {
+                    showServerSwitcherModal = false
+                    onSettingsClick()
+                },
+                onDismiss = {
+                    showServerSwitcherModal = false
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun HeaderActionRow(
+    activeServerLabel: String,
+    onServerSwitcherClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    serverSwitcherFocusRequester: FocusRequester,
+    settingsFocusRequester: FocusRequester,
+    firstContentFocusRequester: FocusRequester,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ServerSwitcherHeaderButton(
+            activeLabel = activeServerLabel,
+            onClick = onServerSwitcherClick,
+            modifier = Modifier
+                .focusRequester(serverSwitcherFocusRequester)
+                .focusProperties {
+                    down = firstContentFocusRequester
+                    right = settingsFocusRequester
+                },
+        )
+        SettingsHeaderButton(
+            onClick = onSettingsClick,
+            modifier = Modifier
+                .focusRequester(settingsFocusRequester)
+                .focusProperties {
+                    down = firstContentFocusRequester
+                    left = serverSwitcherFocusRequester
+                },
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ServerSwitcherHeaderButton(
+    activeLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.widthIn(max = 260.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF4CAF50)),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = activeLabel,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Default.ArrowDropDown,
+            contentDescription = "Switch server",
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvServerSwitcherModal(
+    servers: List<ServerChipUiModel>,
+    onSelectServer: (String) -> Unit,
+    onAddServer: () -> Unit,
+    onManageServers: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    BackHandler(onBack = onDismiss)
+
+    val itemFocusRequesters = remember(servers.size) {
+        List(servers.size.coerceAtLeast(1)) { FocusRequester() }
+    }
+    val addFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(servers) {
+        yield()
+        try {
+            if (servers.isNotEmpty()) {
+                val activeIdx = servers.indexOfFirst { it.isActive }.coerceAtLeast(0)
+                itemFocusRequesters[activeIdx].requestFocus()
+            } else {
+                addFocusRequester.requestFocus()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.78f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+            },
+    ) {
+        Column(
+            modifier = Modifier
+                .width(460.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF161616))
+                .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)), RoundedCornerShape(16.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Select Server",
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.White,
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 280.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                itemsIndexed(
+                    items = servers,
+                    key = { _, srv -> srv.id },
+                ) { index, srv ->
+                    Button(
+                        onClick = { onSelectServer(srv.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(itemFocusRequesters[index]),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = srv.label,
+                                    fontWeight = if (srv.isActive) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = srv.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (srv.isActive) {
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Active",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.15f))
+
+            Button(
+                onClick = onAddServer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(addFocusRequester),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Add Server")
+            }
+
+            Button(
+                onClick = onManageServers,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Manage Servers…")
             }
         }
     }

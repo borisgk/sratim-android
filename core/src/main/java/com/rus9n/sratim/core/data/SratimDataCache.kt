@@ -58,7 +58,7 @@ object SratimDataCache {
     private val episodeResumePositionsSec = ConcurrentHashMap<Int, Double>()
 
     fun ensureSession(config: Config) {
-        val key = "${config.serverUrl.trim()}|${config.username.trim()}"
+        val key = "${config.id}|${config.serverUrl.trim()}|${config.username.trim()}"
         if (activeSessionKey != key) {
             synchronized(this) {
                 if (activeSessionKey != key) {
