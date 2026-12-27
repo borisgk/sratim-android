@@ -157,7 +157,11 @@ fun AppNavigation(
     ) {
         composable("setup") {
             val vm: SetupViewModel = viewModel {
-                SetupViewModel(context.applicationContext as Application, configManager)
+                SetupViewModel(
+                    application = context.applicationContext as Application,
+                    configManager = configManager,
+                    preferQrForAdd = true
+                )
             }
             SetupScreen(
                 viewModel = vm,
@@ -183,7 +187,8 @@ fun AppNavigation(
                     application = context.applicationContext as Application,
                     configManager = configManager,
                     isSettings = true,
-                    startInAddMode = startInAddMode
+                    startInAddMode = startInAddMode,
+                    preferQrForAdd = true
                 )
             }
             SetupScreen(

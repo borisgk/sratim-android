@@ -134,6 +134,84 @@ class ConfigManager(private val context: Context) {
         return ensured
     }
 
+    data class PairedServerUpsertEntry(
+        val config: Config,
+        val makeActive: Boolean
+    )
+
+    data class PairedServerUpsertResult(
+        val activeConfig: Config,
+        val activeDisplayLabel: String
+    )
+
+    /**
+     * Upserts one or more verified server profiles received via QR pairing.
+     * Matching profiles (same case-insensitive [Config.cleanHost] and trimmed [Config.username])
+     * are updated in place preserving their [Config.id]; new profiles are appended.
+     */
+    suspend fun upsertPairedServers(entries: List<PairedServerUpsertEntry>): PairedServerUpsertResult {
+        require(entries.isNotEmpty()) { "entries must not be empty" }
+        var activatedResult: Config = entries.first().config
+        var activeLabelResult: String = activatedResult.cleanHost
+
+        context.dataStore.edit { preferences ->
+            val current = parseState(preferences)
+            val updatedList = current.servers.toMutableList()
+            var primarySaved: Config? = null
+            var firstSaved: Config? = null
+
+            for (entry in entries) {
+                val incoming = entry.config
+                val trimmedUrl = incoming.serverUrl.trim()
+                val trimmedUser = incoming.username.trim()
+                val trimmedName = incoming.name.trim()
+                val incomingHost = incoming.cleanHost
+
+                val existingIdx = updatedList.indexOfFirst { existing ->
+                    existing.cleanHost.equals(incomingHost, ignoreCase = true) &&
+                        existing.username.trim() == trimmedUser
+                }
+
+                val savedConfig = if (existingIdx >= 0) {
+                    val existing = updatedList[existingIdx]
+                    val mergedName = trimmedName.ifBlank { existing.name }
+                    existing.copy(
+                        name = mergedName,
+                        serverUrl = trimmedUrl,
+                        username = trimmedUser,
+                        password = incoming.password,
+                        token = incoming.token
+                    ).also { updatedList[existingIdx] = it }
+                } else {
+                    incoming.copy(
+                        name = trimmedName,
+                        serverUrl = trimmedUrl,
+                        username = trimmedUser
+                    ).withEnsuredId().also { updatedList.add(it) }
+                }
+
+                if (firstSaved == null) firstSaved = savedConfig
+                if (entry.makeActive) primarySaved = savedConfig
+            }
+
+            val chosenActive = primarySaved ?: firstSaved ?: updatedList.first()
+            writeState(preferences, updatedList, chosenActive.id)
+
+            val newState = MultiServerState(servers = updatedList, activeServerId = chosenActive.id)
+            activatedResult = chosenActive
+            activeLabelResult = newState.displayLabel(chosenActive)
+        }
+
+        Log.d(
+            "ConfigManager",
+            "Upserted ${entries.size} paired server(s); active='${activatedResult.cleanHost}' (id=${activatedResult.id})"
+        )
+        return PairedServerUpsertResult(
+            activeConfig = activatedResult,
+            activeDisplayLabel = activeLabelResult
+        )
+    }
+
     suspend fun setActiveServer(serverId: String) {
         context.dataStore.edit { preferences ->
             val current = parseState(preferences)

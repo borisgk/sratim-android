@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -38,6 +39,7 @@ fun MainScreen(
     onItemClick: (id: Int, type: String, showId: Int?) -> Unit = { _, _, _ -> },
     onSettingsClick: () -> Unit = {},
     onAddServerClick: () -> Unit = {},
+    onSendToTvClick: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -58,6 +60,7 @@ fun MainScreen(
                         servers = uiState.servers,
                         onSelectServer = viewModel::switchServer,
                         onAddServerClick = onAddServerClick,
+                        onSendToTvClick = onSendToTvClick,
                         onManageServersClick = onSettingsClick,
                     )
                     IconButton(onClick = viewModel::fetchLibraries) {
@@ -146,6 +149,7 @@ private fun ServerSwitcherPill(
     servers: List<ServerChipUiModel>,
     onSelectServer: (String) -> Unit,
     onAddServerClick: () -> Unit,
+    onSendToTvClick: () -> Unit,
     onManageServersClick: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -239,6 +243,18 @@ private fun ServerSwitcherPill(
                     onAddServerClick()
                 },
             )
+            if (servers.isNotEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("Send to TV…") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Default.QrCodeScanner, contentDescription = null)
+                    },
+                    onClick = {
+                        expanded = false
+                        onSendToTvClick()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Manage Servers…") },
                 leadingIcon = {

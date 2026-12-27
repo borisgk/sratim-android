@@ -105,16 +105,21 @@ fun AppNavigation(configManager: ConfigManager) {
             )
         }
         composable(
-            route = "settings?add={add}",
+            route = "settings?add={add}&sendToTv={sendToTv}",
             arguments = listOf(
                 navArgument("add") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                },
+                navArgument("sendToTv") {
                     type = NavType.BoolType
                     defaultValue = false
                 }
             )
         ) { backStackEntry ->
             val startInAddMode = backStackEntry.arguments?.getBoolean("add") ?: false
-            val vm: SetupViewModel = viewModel(key = "settings_add_$startInAddMode") {
+            val autoLaunchSendToTv = backStackEntry.arguments?.getBoolean("sendToTv") ?: false
+            val vm: SetupViewModel = viewModel(key = "settings_add_${startInAddMode}_tv_$autoLaunchSendToTv") {
                 SetupViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,
@@ -125,6 +130,7 @@ fun AppNavigation(configManager: ConfigManager) {
             SetupScreen(
                 viewModel = vm,
                 isSettings = true,
+                autoLaunchSendToTv = autoLaunchSendToTv,
                 onCancel = { navController.popBackStack() },
                 onComplete = {
                     navController.navigate("main") {
@@ -160,10 +166,13 @@ fun AppNavigation(configManager: ConfigManager) {
                     }
                 },
                 onSettingsClick = {
-                    navController.navigate("settings?add=false")
+                    navController.navigate("settings?add=false&sendToTv=false")
                 },
                 onAddServerClick = {
-                    navController.navigate("settings?add=true")
+                    navController.navigate("settings?add=true&sendToTv=false")
+                },
+                onSendToTvClick = {
+                    navController.navigate("settings?add=false&sendToTv=true")
                 }
             )
         }

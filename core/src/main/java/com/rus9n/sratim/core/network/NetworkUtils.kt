@@ -3,7 +3,10 @@ package com.rus9n.sratim.core.network
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
 import java.net.Inet4Address
+import java.net.NetworkInterface
 
 object NetworkUtils {
 
@@ -29,6 +32,79 @@ object NetworkUtils {
             false
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * Finds the device's primary private LAN IPv4 address on Wi-Fi or Ethernet
+     * (e.g. `10.0.0.8` or `192.168.1.50`), ignoring loopback and VPN tunnel interfaces.
+     */
+    fun findLocalLanIpv4(context: Context): String? {
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                cm.activeNetwork?.let { active ->
+                    extractLanIpv4FromNetwork(cm, active)?.let { return it }
+                }
+                @Suppress("DEPRECATION")
+                for (network in cm.allNetworks) {
+                    extractLanIpv4FromNetwork(cm, network)?.let { return it }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                val nif = interfaces.nextElement()
+                val name = nif.name.orEmpty().lowercase()
+                if (!nif.isUp || nif.isLoopback) continue
+                if (name.startsWith("tun") || name.startsWith("ppp") || name.startsWith("rmnet")) continue
+                val addresses = nif.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val addr = addresses.nextElement()
+                    if (addr is Inet4Address && addr.isSiteLocalAddress && !addr.isLoopbackAddress) {
+                        return addr.hostAddress
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return null
+    }
+
+    private fun extractLanIpv4FromNetwork(cm: ConnectivityManager, network: Network): String? {
+        val caps = cm.getNetworkCapabilities(network) ?: return null
+        val isLanTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (!isLanTransport) return null
+
+        val lp = cm.getLinkProperties(network) ?: return null
+        for (la in lp.linkAddresses) {
+            val addr = la.address
+            if (addr is Inet4Address && addr.isSiteLocalAddress && !addr.isLoopbackAddress) {
+                return addr.hostAddress
+            }
+        }
+        return null
+    }
+
+    /**
+     * Returns `true` if [host] is a literal RFC-1918 private IPv4 address
+     * (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) or RFC-6598 CGNAT/Tailnet (`100.64.0.0/10`).
+     */
+    fun isPrivateOrLocalNetIpv4(host: String): Boolean {
+        val bytes = parseIpv4Bytes(host) ?: return false
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        return when {
+            b0 == 10 -> true
+            b0 == 172 && b1 in 16..31 -> true
+            b0 == 192 && b1 == 168 -> true
+            b0 == 100 && b1 in 64..127 -> true
+            else -> false
         }
     }
 
