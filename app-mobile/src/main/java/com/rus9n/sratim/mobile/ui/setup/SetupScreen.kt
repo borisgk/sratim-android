@@ -1,6 +1,7 @@
 package com.rus9n.sratim.mobile.ui.setup
 
 import android.content.Context
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -870,12 +871,14 @@ private fun launchTvQrScanner(
                 }
             }
             .addOnFailureListener { err ->
+                Log.w("SetupScreen", "QR scanner failed", err)
                 onScannerUnavailable(
                     err.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: "QR scanner is initializing. You can retry or enter the TV pairing URL manually."
                 )
             }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        Log.e("SetupScreen", "Failed to launch QR scanner", e)
         onScannerUnavailable("QR scanner is unavailable on this device. Enter the TV pairing URL manually.")
     }
 }
