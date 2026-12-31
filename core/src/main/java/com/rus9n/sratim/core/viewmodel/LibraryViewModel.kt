@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rus9n.sratim.core.data.ConfigManager
 import com.rus9n.sratim.core.data.SratimDataCache
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
+import com.rus9n.sratim.core.network.ReauthResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,15 +66,45 @@ class LibraryViewModel(
             }
 
             try {
-                val response = withContext(Dispatchers.IO) {
+                var activeConfig = config
+                var response = withContext(Dispatchers.IO) {
                     api.getLibraryItems(libraryId)
+                }
+                if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                    when (val reauth = AuthSessionHelper.reauthenticate(application, configManager, activeConfig)) {
+                        is ReauthResult.Success -> {
+                            activeConfig = reauth.updatedConfig
+                            val retryApi = withContext(Dispatchers.IO) {
+                                NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token)
+                            }
+                            if (retryApi != null) {
+                                response = withContext(Dispatchers.IO) { retryApi.getLibraryItems(libraryId) }
+                            }
+                        }
+                        is ReauthResult.RateLimited -> {
+                            if (!hasCachedItems) {
+                                _uiState.update { it.copy(isLoading = false, error = reauth.message) }
+                            } else {
+                                _uiState.update { it.copy(isLoading = false) }
+                            }
+                            return@launch
+                        }
+                        is ReauthResult.Failed -> {
+                            if (!hasCachedItems) {
+                                _uiState.update { it.copy(isLoading = false, error = reauth.message) }
+                            } else {
+                                _uiState.update { it.copy(isLoading = false) }
+                            }
+                            return@launch
+                        }
+                    }
                 }
                 val body = response.body()
                 val items = body?.items
 
                 if (response.isSuccessful && body?.success == true) {
                     val serverBaseUrl = withContext(Dispatchers.IO) {
-                        NetworkClient.getBaseUrl(application, config.serverUrl)
+                        NetworkClient.getBaseUrl(application, activeConfig.serverUrl)
                     }
                     val uiModels = withContext(Dispatchers.Default) {
                         items?.map { item ->

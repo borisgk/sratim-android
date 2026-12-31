@@ -8,6 +8,7 @@ import com.rus9n.sratim.core.data.Config
 import com.rus9n.sratim.core.data.ConfigManager
 import com.rus9n.sratim.core.data.MultiServerState
 import com.rus9n.sratim.core.data.SratimDataCache
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.LanServerDiscovery
 import com.rus9n.sratim.core.network.LoginRequest
 import com.rus9n.sratim.core.network.NetworkClient
@@ -18,6 +19,7 @@ import com.rus9n.sratim.core.pairing.PairingSubmitResponseDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 enum class SetupMode {
     AUTO_DISCOVERY,
@@ -72,6 +75,7 @@ data class SetupUiState(
     val token: String = "",
     val isSaving: Boolean = false,
     val isTesting: Boolean = false,
+    val loginCooldownSeconds: Int = 0,
     val testResult: ConnectionResult? = null,
     val isComplete: Boolean = false
 )
@@ -106,6 +110,7 @@ class SetupViewModel(
 
     private var hasInitializedMode = false
     private var scanJob: Job? = null
+    private var cooldownJob: Job? = null
     private var pairingServer: LanPairingServer? = null
 
     init {
@@ -156,7 +161,36 @@ class SetupViewModel(
     }
 
     override fun onCleared() {
+        cooldownJob?.cancel()
         stopQrPairingServer()
+    }
+
+    private fun startLoginCooldown(seconds: Int) {
+        val clamped = seconds.coerceAtLeast(1)
+        cooldownJob?.cancel()
+        _uiState.update { it.copy(loginCooldownSeconds = clamped) }
+        cooldownJob = viewModelScope.launch {
+            var remaining = clamped
+            while (remaining > 0) {
+                delay(1.seconds)
+                remaining -= 1
+                _uiState.update { state ->
+                    if (remaining > 0) {
+                        state.copy(loginCooldownSeconds = remaining)
+                    } else {
+                        state.copy(loginCooldownSeconds = 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun clearLoginCooldown() {
+        cooldownJob?.cancel()
+        cooldownJob = null
+        if (_uiState.value.loginCooldownSeconds != 0) {
+            _uiState.update { it.copy(loginCooldownSeconds = 0) }
+        }
     }
 
     private fun buildLabelMap(state: MultiServerState): Map<String, String> {
@@ -464,10 +498,10 @@ class SetupViewModel(
             val body = loginResult.body()
             val token = body?.token
             if (!loginResult.isSuccessful || body?.success != true || token.isNullOrBlank()) {
-                val reason = body?.error?.takeIf { it.isNotBlank() } ?: "Invalid username or password"
+                val failure = AuthSessionHelper.parseLoginFailure(loginResult)
                 return PairingSubmitResponseDto(
                     ok = false,
-                    error = "${probeCfg.cleanHost}: $reason"
+                    error = "${probeCfg.cleanHost}: ${failure.message}"
                 )
             }
 
@@ -478,7 +512,7 @@ class SetupViewModel(
                         serverUrl = rawUrl,
                         username = rawUser,
                         password = rawPass,
-                        token = token
+                        token = token.trim()
                     ),
                     makeActive = entry.makeActive
                 )
@@ -486,6 +520,7 @@ class SetupViewModel(
         }
 
         val upsertResult = configManager.upsertPairedServers(verifiedEntries)
+        AuthSessionHelper.clearAllBackoffs()
         SratimDataCache.ensureSession(upsertResult.activeConfig)
         NetworkClient.invalidateCaches()
 
@@ -497,6 +532,7 @@ class SetupViewModel(
     }
 
     fun startAddServer() {
+        clearLoginCooldown()
         if (preferQrForAdd) {
             _uiState.update {
                 it.copy(
@@ -531,6 +567,7 @@ class SetupViewModel(
 
     fun startEditServer(serverId: String) {
         val target = _uiState.value.servers.firstOrNull { it.id == serverId } ?: return
+        clearLoginCooldown()
         stopQrPairingServer()
         _uiState.update {
             it.copy(
@@ -559,14 +596,20 @@ class SetupViewModel(
 
     fun deleteServer(serverId: String) {
         if (serverId.isBlank()) return
+        val targetServer = _uiState.value.servers.firstOrNull { it.id == serverId }
+        val wasActive = _uiState.value.activeServerId == serverId
         viewModelScope.launch {
-            val wasActive = _uiState.value.activeServerId == serverId
+            AuthSessionHelper.clearBackoff(serverId)
             val hasRemaining = configManager.removeServer(serverId)
             if (wasActive || !hasRemaining) {
-                if (!hasRemaining) {
-                    SratimDataCache.clearAll()
-                }
+                SratimDataCache.clearAll()
                 NetworkClient.invalidateCaches()
+                withContext(Dispatchers.IO) {
+                    NetworkClient.evictHttpCache()
+                }
+            }
+            if (targetServer != null && targetServer.token.isNotBlank()) {
+                AuthSessionHelper.logoutBestEffortAsync(application, targetServer)
             }
         }
     }
@@ -734,10 +777,12 @@ class SetupViewModel(
     }
 
     fun onServerUrlChange(value: String) {
+        clearLoginCooldown()
         _uiState.update { it.copy(serverUrl = value, testResult = null, autoDiscoveryNotice = null) }
     }
 
     fun onUsernameChange(value: String) {
+        clearLoginCooldown()
         _uiState.update { it.copy(username = value, testResult = null) }
     }
 
@@ -828,11 +873,12 @@ class SetupViewModel(
     }
 
     fun testConnection() {
-        val serverUrl = _uiState.value.serverUrl
-        val username = _uiState.value.username
-        val password = _uiState.value.password
+        val current = _uiState.value
+        val serverUrl = current.serverUrl
+        val username = current.username
+        val password = current.password
 
-        if (serverUrl.isBlank()) return
+        if (serverUrl.isBlank() || current.isTesting || current.loginCooldownSeconds > 0) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isTesting = true, testResult = null) }
@@ -852,16 +898,20 @@ class SetupViewModel(
                 val loginResponse = response.body()
 
                 if (response.isSuccessful && loginResponse?.success == true) {
-                    val token = loginResponse.token
+                    val token = loginResponse.token?.trim()
                     if (!token.isNullOrBlank()) {
+                        clearLoginCooldown()
                         _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Success, token = token) }
                     } else {
                         _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Error("Server returned success but no session token")) }
                     }
                 } else {
-                    val errorMsg = loginResponse?.error ?: loginResponse?.token ?: "Invalid credentials"
-                    Log.w("SetupViewModel", "Login failed: $errorMsg")
-                    _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Error(errorMsg)) }
+                    val failure = AuthSessionHelper.parseLoginFailure(response)
+                    Log.w("SetupViewModel", "Login failed (HTTP ${response.code()}): ${failure.message}")
+                    if (failure.isRateLimited) {
+                        startLoginCooldown(failure.retryAfterSeconds)
+                    }
+                    _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Error(failure.message)) }
                 }
             } catch (_: Exception) {
                 _uiState.update { it.copy(isTesting = false, testResult = ConnectionResult.Error("Connection failed")) }
@@ -882,6 +932,7 @@ class SetupViewModel(
                 password = state.password,
                 token = state.token
             )
+            AuthSessionHelper.clearBackoff(configId)
             SratimDataCache.ensureSession(config)
             NetworkClient.invalidateCaches()
             configManager.saveServer(config, setActive = true)

@@ -1,13 +1,17 @@
 package com.rus9n.sratim.core.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.rus9n.sratim.core.data.Config
 import com.rus9n.sratim.core.data.ConfigManager
 import com.rus9n.sratim.core.data.SratimDataCache
 import com.rus9n.sratim.core.network.AudioTrackDto
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
+import com.rus9n.sratim.core.network.ReauthResult
 import com.rus9n.sratim.core.network.SratimApi
 import com.rus9n.sratim.core.network.WatchEventRequest
 import kotlinx.coroutines.Dispatchers
@@ -28,13 +32,15 @@ data class AudioTrackInfo(
 data class PlaybackUiState(
     val baseStreamUrl: String? = null,
     val videoUrl: String? = null,
-    val cookie: String? = null,
+    val bearerToken: String? = null,
+    val serverBaseUrl: String? = null,
+    val playToken: String? = null,
     val fileSize: Long = 0L,
     val durationUs: Long = 0L,
     val resumePositionMs: Long = 0L,
     val audioTracks: List<AudioTrackInfo> = emptyList(),
     val selectedAudioTrackId: Int = -1,
-    val audioSwitchNonce: Int = 0,
+    val streamReloadNonce: Int = 0,
     val error: String? = null,
     val isLoading: Boolean = false
 )
@@ -53,8 +59,23 @@ class PlaybackViewModel(
         val audioTracks: List<AudioTrackDto>? = null
     )
 
+    private data class PlayTokenFetchResult(
+        val config: Config,
+        val playToken: String? = null,
+        val errorMessage: String? = null
+    )
+
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var explicitAudioTrackId: Int? = null
+
+    @Volatile
+    private var streamRefreshInFlight: Boolean = false
+
+    @Volatile
+    private var hasAttemptedStreamRefreshSinceReady: Boolean = false
 
     init {
         preparePlayback()
@@ -63,20 +84,21 @@ class PlaybackViewModel(
     private fun preparePlayback() {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
-            val config = withContext(Dispatchers.IO) { configManager.configFlow.first() }
-            if (!config.isValid) {
+            val initialConfig = withContext(Dispatchers.IO) { configManager.configFlow.first() }
+            if (!initialConfig.isValid) {
                 _uiState.value = PlaybackUiState(error = "Not configured", isLoading = false)
                 return@launch
             }
 
-            SratimDataCache.ensureSession(config)
+            SratimDataCache.ensureSession(initialConfig)
 
             try {
                 val preparedState = withContext(Dispatchers.IO) {
-                    val api = NetworkClient.createApi(application, config.serverUrl, config.token)
+                    var activeConfig = initialConfig
+                    var api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token)
                         ?: return@withContext PlaybackUiState(error = "Failed to create API", isLoading = false)
 
-                    val serverBaseUrl = NetworkClient.getBaseUrl(application, config.serverUrl)
+                    val serverBaseUrl = NetworkClient.getBaseUrl(application, activeConfig.serverUrl)
 
                     var baseStreamUrl = ""
                     var fileSize = 0L
@@ -86,13 +108,30 @@ class PlaybackViewModel(
                     var playerPageMetadata: PlayerPageMetadata? = null
 
                     if (movieId != -1) {
-                        val movie = SratimDataCache.getFreshRawMovieDetail(movieId) ?: run {
-                            val response = api.getMovieDetails(movieId)
+                        var movie = SratimDataCache.getFreshRawMovieDetail(movieId)
+                        if (movie == null) {
+                            var response = api.getMovieDetails(movieId)
+                            if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                                when (val reauth = AuthSessionHelper.reauthenticate(application, configManager, activeConfig)) {
+                                    is ReauthResult.Success -> {
+                                        activeConfig = reauth.updatedConfig
+                                        api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token) ?: api
+                                        response = api.getMovieDetails(movieId)
+                                    }
+                                    is ReauthResult.RateLimited -> {
+                                        return@withContext PlaybackUiState(error = reauth.message, isLoading = false)
+                                    }
+                                    is ReauthResult.Failed -> {
+                                        return@withContext PlaybackUiState(error = reauth.message, isLoading = false)
+                                    }
+                                }
+                            }
                             if (response.isSuccessful) {
-                                response.body()?.movie?.also { SratimDataCache.putRawMovieDetail(movieId, it) }
+                                val body = response.body()
+                                SratimDataCache.putMoviePlayToken(movieId, body?.playToken, body?.playTokenExpiresIn)
+                                movie = body?.movie?.also { SratimDataCache.putRawMovieDetail(movieId, it) }
                             } else {
-                                Log.e("PlaybackVM", "API Error: ${response.code()} ${response.message()}")
-                                null
+                                Log.e(TAG, "API Error: ${response.code()} ${response.message()}")
                             }
                         }
                         if (movie != null) {
@@ -131,9 +170,26 @@ class PlaybackViewModel(
 
                         if (needsEpisodeProbe && SratimDataCache.serverSupportsEpisodeEndpoint) {
                             try {
-                                val epResponse = api.getEpisodeDetails(episodeId)
+                                var epResponse = api.getEpisodeDetails(episodeId)
+                                if (AuthSessionHelper.isAuthFailureCode(epResponse.code())) {
+                                    when (val reauth = AuthSessionHelper.reauthenticate(application, configManager, activeConfig)) {
+                                        is ReauthResult.Success -> {
+                                            activeConfig = reauth.updatedConfig
+                                            api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token) ?: api
+                                            epResponse = api.getEpisodeDetails(episodeId)
+                                        }
+                                        is ReauthResult.RateLimited -> {
+                                            return@withContext PlaybackUiState(error = reauth.message, isLoading = false)
+                                        }
+                                        is ReauthResult.Failed -> {
+                                            return@withContext PlaybackUiState(error = reauth.message, isLoading = false)
+                                        }
+                                    }
+                                }
                                 if (epResponse.isSuccessful) {
-                                    epResponse.body()?.episode?.let { fetched ->
+                                    val epBody = epResponse.body()
+                                    SratimDataCache.putEpisodePlayToken(episodeId, epBody?.playToken, epBody?.playTokenExpiresIn)
+                                    epBody?.episode?.let { fetched ->
                                         SratimDataCache.putRawEpisodeDetail(episodeId, fetched)
                                         episode = fetched
                                     }
@@ -141,7 +197,7 @@ class PlaybackViewModel(
                                     SratimDataCache.serverSupportsEpisodeEndpoint = false
                                 }
                             } catch (e: Exception) {
-                                Log.d("PlaybackVM", "Single-episode endpoint unavailable: ${e.message}")
+                                Log.d(TAG, "Single-episode endpoint unavailable: ${e.message}")
                             }
                         }
 
@@ -187,6 +243,13 @@ class PlaybackViewModel(
                             isLoading = false
                         )
                     }
+
+                    // Ensure we have a fresh scoped play_token (either cached from detail call or fetched
+                    // proactively via /api/v1/playback-token if missing or within 5 minutes of expiry).
+                    val tokenResult = ensureFreshPlayToken(activeConfig, forceRefresh = false)
+                    activeConfig = tokenResult.config
+                    api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token) ?: api
+                    val playToken = tokenResult.playToken
 
                     // Ensure synthetic byte-to-time mapping works for seeking even if file_size wasn't cached yet
                     if (fileSize <= 0L && durationUs > 0L) {
@@ -249,7 +312,7 @@ class PlaybackViewModel(
                                     }
                                 }
                             } catch (e: Exception) {
-                                Log.d("PlaybackVM", "Fallback check for resume failed: ${e.message}")
+                                Log.d(TAG, "Fallback check for resume failed: ${e.message}")
                             }
                         }
                     }
@@ -269,10 +332,18 @@ class PlaybackViewModel(
                     }
                     val resumePositionMs = (finalResumeSec * 1000.0).toLong()
 
+                    val initialVideoUrl = buildStreamUrl(
+                        baseStreamUrl = baseStreamUrl,
+                        playToken = playToken,
+                        audioTrackId = explicitAudioTrackId
+                    )
+
                     PlaybackUiState(
                         baseStreamUrl = baseStreamUrl,
-                        videoUrl = baseStreamUrl,
-                        cookie = "session=${config.token}",
+                        videoUrl = initialVideoUrl,
+                        bearerToken = activeConfig.token.trim().takeIf { it.isNotEmpty() },
+                        serverBaseUrl = serverBaseUrl,
+                        playToken = playToken,
                         fileSize = fileSize,
                         durationUs = durationUs,
                         resumePositionMs = resumePositionMs,
@@ -284,10 +355,99 @@ class PlaybackViewModel(
 
                 _uiState.value = preparedState
             } catch (e: Exception) {
-                Log.e("PlaybackVM", "Playback Error", e)
+                Log.e(TAG, "Playback Error", e)
                 _uiState.value = PlaybackUiState(error = e.message, isLoading = false)
             }
         }
+    }
+
+    private suspend fun ensureFreshPlayToken(
+        config: Config,
+        forceRefresh: Boolean
+    ): PlayTokenFetchResult {
+        if (!forceRefresh) {
+            val cached = when {
+                movieId != -1 -> SratimDataCache.getFreshMoviePlayToken(movieId)
+                episodeId != -1 -> SratimDataCache.getFreshEpisodePlayToken(episodeId)
+                else -> null
+            }
+            if (!cached.isNullOrBlank()) {
+                return PlayTokenFetchResult(config = config, playToken = cached)
+            }
+        }
+
+        var activeConfig = config
+        var api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token)
+            ?: return PlayTokenFetchResult(config = activeConfig, errorMessage = "Invalid server URL")
+
+        suspend fun requestToken(client: SratimApi) = when {
+            movieId != -1 -> client.getPlaybackToken(movieId = movieId)
+            episodeId != -1 -> client.getPlaybackToken(episodeId = episodeId)
+            else -> null
+        }
+
+        return try {
+            var response = requestToken(api)
+                ?: return PlayTokenFetchResult(config = activeConfig, errorMessage = "Missing media ID")
+
+            if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                when (val reauth = AuthSessionHelper.reauthenticate(application, configManager, activeConfig)) {
+                    is ReauthResult.Success -> {
+                        activeConfig = reauth.updatedConfig
+                        api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token)
+                            ?: return PlayTokenFetchResult(config = activeConfig, errorMessage = "Invalid server URL")
+                        response = requestToken(api)
+                            ?: return PlayTokenFetchResult(config = activeConfig, errorMessage = "Missing media ID")
+                    }
+                    is ReauthResult.RateLimited -> {
+                        return PlayTokenFetchResult(config = activeConfig, errorMessage = reauth.message)
+                    }
+                    is ReauthResult.Failed -> {
+                        return PlayTokenFetchResult(config = activeConfig, errorMessage = reauth.message)
+                    }
+                }
+            }
+
+            val body = response.body()
+            if (response.isSuccessful && body?.success == true && !body.playToken.isNullOrBlank()) {
+                val cleanToken = body.playToken.trim()
+                if (movieId != -1) {
+                    SratimDataCache.putMoviePlayToken(movieId, cleanToken, body.playTokenExpiresIn)
+                } else if (episodeId != -1) {
+                    SratimDataCache.putEpisodePlayToken(episodeId, cleanToken, body.playTokenExpiresIn)
+                }
+                PlayTokenFetchResult(config = activeConfig, playToken = cleanToken)
+            } else if (response.code() == 404) {
+                Log.d(TAG, "Playback token endpoint returned 404; continuing without scoped play_token")
+                PlayTokenFetchResult(config = activeConfig, playToken = null)
+            } else {
+                val err = body?.error ?: "Failed to refresh playback token (HTTP ${response.code()})"
+                Log.w(TAG, err)
+                PlayTokenFetchResult(config = activeConfig, errorMessage = err)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to fetch playback token: ${e.message}")
+            PlayTokenFetchResult(config = activeConfig, errorMessage = e.message ?: "Network error")
+        }
+    }
+
+    private fun buildStreamUrl(
+        baseStreamUrl: String,
+        playToken: String?,
+        audioTrackId: Int?
+    ): String {
+        val sb = StringBuilder(baseStreamUrl)
+        var hasQuery = baseStreamUrl.contains("?")
+        if (!playToken.isNullOrBlank()) {
+            sb.append(if (hasQuery) "&" else "?")
+            sb.append("token=").append(Uri.encode(playToken))
+            hasQuery = true
+        }
+        if (audioTrackId != null && audioTrackId >= 0) {
+            sb.append(if (hasQuery) "&" else "?")
+            sb.append("audio=").append(audioTrackId)
+        }
+        return sb.toString()
     }
 
     private suspend fun fetchPlayerPageMetadata(api: SratimApi): PlayerPageMetadata? {
@@ -309,14 +469,14 @@ class PlaybackViewModel(
                     NetworkClient.sharedGson.fromJson(it, Array<AudioTrackDto>::class.java)?.toList()
                 }
 
-                Log.d("PlaybackVM", "Parsed /player metadata: duration=${durationSec}s, tracks=${audioTracks?.size ?: 0}")
+                Log.d(TAG, "Parsed /player metadata: duration=${durationSec}s, tracks=${audioTracks?.size ?: 0}")
                 PlayerPageMetadata(
                     durationSec = durationSec,
                     startPositionSec = startPositionSec,
                     audioTracks = audioTracks
                 )
             } catch (e: Exception) {
-                Log.d("PlaybackVM", "Player metadata fallback skipped: ${e.message}")
+                Log.d(TAG, "Player metadata fallback skipped: ${e.message}")
                 null
             }
         }
@@ -327,18 +487,101 @@ class PlaybackViewModel(
         val base = current.baseStreamUrl ?: return
         if (current.selectedAudioTrackId == trackId) return
 
+        explicitAudioTrackId = trackId
         val safePositionMs = currentPositionMs.coerceAtLeast(0L)
-        val separator = if (base.contains("?")) "&" else "?"
-        val newUrl = "${base}${separator}audio=$trackId"
+        val newUrl = buildStreamUrl(
+            baseStreamUrl = base,
+            playToken = current.playToken,
+            audioTrackId = trackId
+        )
 
-        Log.i("PlaybackVM", "Switching audio track to id=$trackId at ${safePositionMs / 1000}s -> $newUrl")
+        Log.i(TAG, "Switching audio track to id=$trackId at ${safePositionMs / 1000}s")
 
         _uiState.value = current.copy(
             videoUrl = newUrl,
             selectedAudioTrackId = trackId,
             resumePositionMs = safePositionMs,
-            audioSwitchNonce = current.audioSwitchNonce + 1
+            streamReloadNonce = current.streamReloadNonce + 1
         )
+    }
+
+    /**
+     * Resets the single-attempt mid-playback 401 refresh guard once playback reaches [Player.STATE_READY],
+     * allowing marathon (6h+) sessions to refresh their scoped playback token again later.
+     */
+    fun onPlaybackReady() {
+        hasAttemptedStreamRefreshSinceReady = false
+    }
+
+    /**
+     * Handles HTTP 401 from ExoPlayer on `/stream` (e.g., after a 6-hour play_token expiry or session
+     * revocation). Bounded to at most one refresh attempt per failure so it never loops infinitely.
+     */
+    fun onStreamUnauthorized(currentPositionMs: Long) {
+        val current = _uiState.value
+        val base = current.baseStreamUrl ?: return
+
+        if (streamRefreshInFlight) return
+        if (hasAttemptedStreamRefreshSinceReady) {
+            _uiState.value = current.copy(
+                error = "Playback session expired. Please return and try playing again."
+            )
+            return
+        }
+
+        streamRefreshInFlight = true
+        hasAttemptedStreamRefreshSinceReady = true
+        val safePositionMs = currentPositionMs.coerceAtLeast(0L)
+
+        viewModelScope.launch {
+            try {
+                if (movieId != -1) {
+                    SratimDataCache.invalidateMoviePlayToken(movieId)
+                } else if (episodeId != -1) {
+                    SratimDataCache.invalidateEpisodePlayToken(episodeId)
+                }
+
+                val config = withContext(Dispatchers.IO) { configManager.configFlow.first() }
+                if (!config.isValid) {
+                    _uiState.value = _uiState.value.copy(error = "Session expired. Please sign in again.")
+                    return@launch
+                }
+
+                val result = withContext(Dispatchers.IO) {
+                    ensureFreshPlayToken(config, forceRefresh = true)
+                }
+
+                val refreshedToken = result.playToken
+                if (!refreshedToken.isNullOrBlank()) {
+                    val refreshedUrl = buildStreamUrl(
+                        baseStreamUrl = base,
+                        playToken = refreshedToken,
+                        audioTrackId = explicitAudioTrackId
+                    )
+                    Log.i(TAG, "Recovered from HTTP 401 with refreshed play_token; resuming at ${safePositionMs / 1000}s")
+                    _uiState.value = _uiState.value.copy(
+                        bearerToken = result.config.token.trim().takeIf { it.isNotEmpty() },
+                        playToken = refreshedToken,
+                        videoUrl = refreshedUrl,
+                        resumePositionMs = safePositionMs,
+                        streamReloadNonce = _uiState.value.streamReloadNonce + 1,
+                        error = null
+                    )
+                } else {
+                    val msg = result.errorMessage
+                        ?: "Playback authorization expired. Please return and try again."
+                    Log.w(TAG, "Failed to recover from stream HTTP 401: $msg")
+                    _uiState.value = _uiState.value.copy(error = msg)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error during stream HTTP 401 recovery: ${e.message}")
+                _uiState.value = _uiState.value.copy(
+                    error = e.message ?: "Playback authorization failed."
+                )
+            } finally {
+                streamRefreshInFlight = false
+            }
+        }
     }
 
     private var lastReportedEvent: String? = null
@@ -394,17 +637,29 @@ class PlaybackViewModel(
                     } else null
 
                     if (request != null) {
-                        Log.d("PlaybackVM", "Reporting watch event: $event at $positionSec / $durationSec")
-                        api.postWatchEvent(request)
+                        Log.d(TAG, "Reporting watch event: $event at $positionSec / $durationSec")
+                        val response = api.postWatchEvent(request)
+                        if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                            val reauth = AuthSessionHelper.reauthenticate(application, configManager, config)
+                            if (reauth is ReauthResult.Success) {
+                                val retryApi = NetworkClient.createApi(
+                                    application,
+                                    reauth.updatedConfig.serverUrl,
+                                    reauth.updatedConfig.token
+                                )
+                                retryApi?.postWatchEvent(request)
+                            }
+                        }
                     }
                 } catch (e: Exception) {
-                    Log.d("PlaybackVM", "Watch event report skipped: ${e.message}")
+                    Log.d(TAG, "Watch event report skipped: ${e.message}")
                 }
             }
         }
     }
 
     companion object {
+        private const val TAG = "PlaybackVM"
         private val DURATION_REGEX = Regex("""const\s+DURATION\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*;""")
         private val START_POSITION_REGEX = Regex("""const\s+START_POSITION\s*=\s*(-?[0-9]+(?:\.[0-9]+)?)\s*;""")
         private val AUDIO_TRACKS_REGEX = Regex("""const\s+AUDIO_TRACKS\s*=\s*(\[[\s\S]*?]);""")

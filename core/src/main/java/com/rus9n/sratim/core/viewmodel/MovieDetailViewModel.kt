@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.rus9n.sratim.core.data.ConfigManager
 import com.rus9n.sratim.core.data.SratimDataCache
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
+import com.rus9n.sratim.core.network.ReauthResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,15 +68,47 @@ class MovieDetailViewModel(
             }
 
             try {
-                val response = withContext(Dispatchers.IO) {
+                var activeConfig = config
+                var response = withContext(Dispatchers.IO) {
                     api.getMovieDetails(movieId)
+                }
+                if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                    when (val reauth = AuthSessionHelper.reauthenticate(application, configManager, activeConfig)) {
+                        is ReauthResult.Success -> {
+                            activeConfig = reauth.updatedConfig
+                            val retryApi = withContext(Dispatchers.IO) {
+                                NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token)
+                            }
+                            if (retryApi != null) {
+                                response = withContext(Dispatchers.IO) { retryApi.getMovieDetails(movieId) }
+                            }
+                        }
+                        is ReauthResult.RateLimited -> {
+                            if (!hasCachedMovie) {
+                                _uiState.update { it.copy(isLoading = false, error = reauth.message) }
+                            } else {
+                                _uiState.update { it.copy(isLoading = false) }
+                            }
+                            return@launch
+                        }
+                        is ReauthResult.Failed -> {
+                            if (!hasCachedMovie) {
+                                _uiState.update { it.copy(isLoading = false, error = reauth.message) }
+                            } else {
+                                _uiState.update { it.copy(isLoading = false) }
+                            }
+                            return@launch
+                        }
+                    }
                 }
                 val body = response.body()
                 val movie = body?.movie
 
                 if (response.isSuccessful && body?.success == true && movie != null) {
+                    SratimDataCache.putMoviePlayToken(movieId, body.playToken, body.playTokenExpiresIn)
+
                     val serverBaseUrl = withContext(Dispatchers.IO) {
-                        NetworkClient.getBaseUrl(application, config.serverUrl)
+                        NetworkClient.getBaseUrl(application, activeConfig.serverUrl)
                     }
 
                     val uiModel = withContext(Dispatchers.Default) {

@@ -624,10 +624,16 @@ fun PasswordStep(
 
         Button(
             onClick = onTest,
-            enabled = !uiState.isTesting && uiState.password.isNotBlank(),
+            enabled = !uiState.isTesting && uiState.password.isNotBlank() && uiState.loginCooldownSeconds == 0,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (uiState.isTesting) "Connecting..." else "Verify Credentials")
+            Text(
+                when {
+                    uiState.isTesting -> "Connecting..."
+                    uiState.loginCooldownSeconds > 0 -> "Try again in ${uiState.loginCooldownSeconds}s"
+                    else -> "Verify Credentials"
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))

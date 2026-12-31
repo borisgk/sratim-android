@@ -3,6 +3,7 @@ package com.rus9n.sratim.ui.playback
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -71,6 +72,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -100,6 +102,38 @@ private fun ViewGroup.containsDescendant(target: View?): Boolean {
     return false
 }
 
+private fun defaultPortForScheme(scheme: String): Int = when {
+    scheme.equals("https", ignoreCase = true) -> 443
+    scheme.equals("http", ignoreCase = true) -> 80
+    else -> -1
+}
+
+private fun isSameOrigin(target: Uri, serverBaseUrl: String?): Boolean {
+    if (serverBaseUrl.isNullOrBlank()) return false
+    val expected = Uri.parse(serverBaseUrl)
+    val expectedScheme = expected.scheme ?: return false
+    val targetScheme = target.scheme ?: return false
+    val expectedHost = expected.host ?: return false
+    val targetHost = target.host ?: return false
+    val expectedPort = if (expected.port != -1) expected.port else defaultPortForScheme(expectedScheme)
+    val targetPort = if (target.port != -1) target.port else defaultPortForScheme(targetScheme)
+    return expectedScheme.equals(targetScheme, ignoreCase = true) &&
+        expectedHost.equals(targetHost, ignoreCase = true) &&
+        expectedPort == targetPort
+}
+
+@OptIn(UnstableApi::class)
+private fun isUnauthorizedHttpError(error: PlaybackException): Boolean {
+    var cause: Throwable? = error.cause
+    while (cause != null) {
+        if (cause is HttpDataSource.InvalidResponseCodeException && cause.responseCode == 401) {
+            return true
+        }
+        cause = cause.cause
+    }
+    return false
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlaybackScreen(viewModel: PlaybackViewModel) {
@@ -112,17 +146,14 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
     var showAudioDialog by remember { mutableStateOf(false) }
     val audioButtonFocusRequester = remember { FocusRequester() }
 
-    val exoPlayer = remember(uiState.baseStreamUrl, uiState.cookie, uiState.durationUs, uiState.fileSize) {
+    val exoPlayer = remember(uiState.baseStreamUrl, uiState.durationUs, uiState.fileSize) {
         if (uiState.baseStreamUrl == null) return@remember null
 
-        val baseDataSourceFactory = DefaultHttpDataSource.Factory().apply {
-            uiState.cookie?.let { cookie ->
-                setDefaultRequestProperties(mapOf("Cookie" to cookie))
-            }
-        }
+        val baseDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(false)
 
         val dataSourceFactory = ResolvingDataSource.Factory(baseDataSourceFactory) { dataSpec ->
-            if (dataSpec.position > 0 && uiState.durationUs > 0 && uiState.fileSize > 0) {
+            val resolvedSpec = if (dataSpec.position > 0 && uiState.durationUs > 0 && uiState.fileSize > 0) {
                 val bitrate = (uiState.fileSize * 8L * 1_000_000L) / uiState.durationUs
                 val startTimeSeconds = (dataSpec.position * 8) / bitrate
 
@@ -145,6 +176,18 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                     .build()
             } else {
                 dataSpec
+            }
+
+            val latestState = viewModel.uiState.value
+            val bearer = latestState.bearerToken
+            if (!bearer.isNullOrBlank() && isSameOrigin(resolvedSpec.uri, latestState.serverBaseUrl)) {
+                val headers = HashMap<String, String>(resolvedSpec.httpRequestHeaders)
+                headers["Authorization"] = "Bearer $bearer"
+                resolvedSpec.buildUpon()
+                    .setHttpRequestHeaders(headers)
+                    .build()
+            } else {
+                resolvedSpec
             }
         }
 
@@ -170,6 +213,7 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                     .build()
                 setAudioAttributes(audioAttributes, true)
 
+                val playerInstance = this
                 addListener(object : Player.Listener {
                     override fun onTracksChanged(tracks: Tracks) {
                         val hasAudio = tracks.groups.any { group ->
@@ -182,6 +226,11 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
+                        if (isUnauthorizedHttpError(error)) {
+                            android.util.Log.w("SratimPlayback", "Stream HTTP 401; requesting play_token refresh")
+                            viewModel.onStreamUnauthorized(playerInstance.currentPosition)
+                            return
+                        }
                         val cause = error.cause
                         val errorMessage = if (cause != null && cause.javaClass.name.contains("MediaCodec")) {
                             "Codec Error: ${cause.message}. Try a different device or video format."
@@ -194,8 +243,8 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
             }
     }
 
-    // Load initial stream or switch audio track seamlessly without tearing down ExoPlayer
-    LaunchedEffect(exoPlayer, uiState.videoUrl, uiState.audioSwitchNonce) {
+    // Load initial stream, switch audio track, or reload with refreshed play_token without tearing down ExoPlayer
+    LaunchedEffect(exoPlayer, uiState.videoUrl, uiState.streamReloadNonce) {
         val player = exoPlayer ?: return@LaunchedEffect
         val url = uiState.videoUrl ?: return@LaunchedEffect
 
@@ -249,7 +298,9 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
 
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_READY) {
+                    viewModel.onPlaybackReady()
+                } else if (playbackState == Player.STATE_ENDED) {
                     exoPlayer?.let { player ->
                         viewModel.reportWatchProgress(player.currentPosition, player.duration, "stop")
                     }

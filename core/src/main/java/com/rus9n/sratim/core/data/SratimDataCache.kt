@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object SratimDataCache {
     private const val METADATA_FRESH_TTL_MS = 120_000L // 2 minutes
+    private const val DEFAULT_PLAY_TOKEN_TTL_SECONDS = 21_600L // 6 hours
+    const val PLAY_TOKEN_REFRESH_BUFFER_MS = 5L * 60_000L // 5 minutes
 
     data class Timestamped<T>(
         val value: T,
@@ -26,6 +28,15 @@ object SratimDataCache {
     ) {
         fun isFresh(ttlMs: Long = METADATA_FRESH_TTL_MS): Boolean {
             return System.currentTimeMillis() - updatedAtMs <= ttlMs
+        }
+    }
+
+    data class CachedPlayToken(
+        val token: String,
+        val expiresAtMs: Long
+    ) {
+        fun isFresh(minRemainingMs: Long = PLAY_TOKEN_REFRESH_BUFFER_MS): Boolean {
+            return System.currentTimeMillis() + minRemainingMs < expiresAtMs
         }
     }
 
@@ -57,6 +68,9 @@ object SratimDataCache {
     private val movieResumePositionsSec = ConcurrentHashMap<Int, Double>()
     private val episodeResumePositionsSec = ConcurrentHashMap<Int, Double>()
 
+    private val moviePlayTokens = ConcurrentHashMap<Int, CachedPlayToken>()
+    private val episodePlayTokens = ConcurrentHashMap<Int, CachedPlayToken>()
+
     fun ensureSession(config: Config) {
         val key = "${config.id}|${config.serverUrl.trim()}|${config.username.trim()}"
         if (activeSessionKey != key) {
@@ -84,6 +98,8 @@ object SratimDataCache {
         episodeAudioTracks.clear()
         movieResumePositionsSec.clear()
         episodeResumePositionsSec.clear()
+        moviePlayTokens.clear()
+        episodePlayTokens.clear()
     }
 
     fun getLibraries(): List<Library>? = libraries
@@ -193,6 +209,48 @@ object SratimDataCache {
     fun getMovieResumePositionSec(movieId: Int): Double? = movieResumePositionsSec[movieId]
 
     fun getEpisodeResumePositionSec(episodeId: Int): Double? = episodeResumePositionsSec[episodeId]
+
+    fun putMoviePlayToken(movieId: Int, token: String?, expiresInSeconds: Long?) {
+        val clean = token?.trim()
+        if (clean.isNullOrEmpty()) return
+        val ttlSec = expiresInSeconds?.takeIf { it > 0L } ?: DEFAULT_PLAY_TOKEN_TTL_SECONDS
+        moviePlayTokens[movieId] = CachedPlayToken(
+            token = clean,
+            expiresAtMs = System.currentTimeMillis() + ttlSec * 1000L
+        )
+    }
+
+    fun getFreshMoviePlayToken(
+        movieId: Int,
+        minRemainingMs: Long = PLAY_TOKEN_REFRESH_BUFFER_MS
+    ): String? {
+        return moviePlayTokens[movieId]?.takeIf { it.isFresh(minRemainingMs) }?.token
+    }
+
+    fun invalidateMoviePlayToken(movieId: Int) {
+        moviePlayTokens.remove(movieId)
+    }
+
+    fun putEpisodePlayToken(episodeId: Int, token: String?, expiresInSeconds: Long?) {
+        val clean = token?.trim()
+        if (clean.isNullOrEmpty()) return
+        val ttlSec = expiresInSeconds?.takeIf { it > 0L } ?: DEFAULT_PLAY_TOKEN_TTL_SECONDS
+        episodePlayTokens[episodeId] = CachedPlayToken(
+            token = clean,
+            expiresAtMs = System.currentTimeMillis() + ttlSec * 1000L
+        )
+    }
+
+    fun getFreshEpisodePlayToken(
+        episodeId: Int,
+        minRemainingMs: Long = PLAY_TOKEN_REFRESH_BUFFER_MS
+    ): String? {
+        return episodePlayTokens[episodeId]?.takeIf { it.isFresh(minRemainingMs) }?.token
+    }
+
+    fun invalidateEpisodePlayToken(episodeId: Int) {
+        episodePlayTokens.remove(episodeId)
+    }
 
     fun recordWatchProgress(
         movieId: Int = -1,

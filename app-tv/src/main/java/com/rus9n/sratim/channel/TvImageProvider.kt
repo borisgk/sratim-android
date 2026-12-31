@@ -8,7 +8,9 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.rus9n.sratim.BuildConfig
 import com.rus9n.sratim.core.data.ConfigManager
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
+import com.rus9n.sratim.core.network.ReauthResult
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
@@ -69,21 +71,32 @@ class TvImageProvider : ContentProvider() {
 
         if (!cachedFile.exists() || cachedFile.length() == 0L) {
             try {
+                NetworkClient.updateActiveAuth(appContext, activeConfig)
                 val baseUrl = NetworkClient.getBaseUrl(appContext, activeConfig.serverUrl)
                 val fullUrl = "$baseUrl$relativePath"
 
-                val requestBuilder = Request.Builder().url(fullUrl)
-                if (activeConfig.token.isNotBlank()) {
-                    requestBuilder.header("Cookie", "session=${activeConfig.token.trim()}")
-                }
-
                 val client = NetworkClient.getImageOkHttpClient(appContext)
-                client.newCall(requestBuilder.build()).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "Failed to download $fullUrl: HTTP ${response.code}")
+                var response = client.newCall(Request.Builder().url(fullUrl).build()).execute()
+                if (response.code == 401) {
+                    response.close()
+                    val reauth = runBlocking {
+                        AuthSessionHelper.reauthenticate(appContext, ConfigManager(appContext), activeConfig)
+                    }
+                    if (reauth is ReauthResult.Success) {
+                        NetworkClient.updateActiveAuth(appContext, reauth.updatedConfig)
+                        response = client.newCall(Request.Builder().url(fullUrl).build()).execute()
+                    } else {
+                        Log.w(TAG, "Unauthorized fetching $fullUrl and re-auth did not succeed")
                         return null
                     }
-                    val body = response.body
+                }
+
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        Log.w(TAG, "Failed to download $fullUrl: HTTP ${res.code}")
+                        return null
+                    }
+                    val body = res.body
                     val tempFile = File(cacheDir, "$cacheKey.tmp")
                     FileOutputStream(tempFile).use { out ->
                         body.byteStream().copyTo(out)

@@ -4,8 +4,15 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import com.google.gson.Gson
+import com.rus9n.sratim.core.data.Config
+import com.rus9n.sratim.core.data.ConfigManager
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import okhttp3.Cache
 import okhttp3.ConnectionPool
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -34,6 +41,22 @@ object NetworkClient {
 
     private data class CachedBaseUrl(val url: String, val timestampMs: Long)
 
+    data class ActiveOriginAuth(
+        val scheme: String,
+        val host: String,
+        val port: Int,
+        val bearerToken: String
+    ) {
+        fun matchesOrigin(url: HttpUrl): Boolean {
+            return url.scheme.equals(scheme, ignoreCase = true) &&
+                url.host.equals(host, ignoreCase = true) &&
+                url.port == port
+        }
+    }
+
+    @Volatile
+    private var activeOriginAuth: ActiveOriginAuth? = null
+
     private val baseUrlCache = ConcurrentHashMap<String, CachedBaseUrl>()
     private val apiCache = ConcurrentHashMap<String, SratimApi>()
 
@@ -42,8 +65,54 @@ object NetworkClient {
     }
 
     /**
+     * Updates the active server origin & Bearer token used by [getImageOkHttpClient] (Coil and
+     * `TvImageProvider`) so requests under `/images/` include `Authorization: Bearer <token>`
+     * strictly when targeting the active Sratim server origin.
+     */
+    fun updateActiveAuth(context: Context, config: Config) {
+        val cleanToken = config.token.trim()
+        if (!config.isValid || cleanToken.isEmpty()) {
+            activeOriginAuth = null
+            return
+        }
+        val baseUrl = getBaseUrl(context.applicationContext, config.serverUrl)
+        val parsed = baseUrl.toHttpUrlOrNull()
+        if (parsed == null) {
+            activeOriginAuth = null
+            return
+        }
+        activeOriginAuth = ActiveOriginAuth(
+            scheme = parsed.scheme,
+            host = parsed.host,
+            port = parsed.port,
+            bearerToken = cleanToken
+        )
+    }
+
+    fun clearActiveAuth() {
+        activeOriginAuth = null
+    }
+
+    private fun resolveActiveAuthForImages(context: Context): ActiveOriginAuth? {
+        activeOriginAuth?.let { return it }
+        return try {
+            val active = runBlocking {
+                ConfigManager(context.applicationContext).configFlow.first()
+            }
+            if (active.isValid) {
+                updateActiveAuth(context.applicationContext, active)
+            }
+            activeOriginAuth
+        } catch (e: Exception) {
+            Log.d(TAG, "Lazy image auth load skipped: ${e.message}")
+            null
+        }
+    }
+
+    /**
      * Returns the process-wide base [OkHttpClient] owning the shared HTTP/2 [ConnectionPool],
-     * [okhttp3.Dispatcher], and 50 MB disk [Cache].
+     * [okhttp3.Dispatcher], and 50 MB disk [Cache], with cookies explicitly disabled so all
+     * authenticated traffic relies strictly on `Authorization: Bearer <token>`.
      */
     fun getSharedOkHttpClient(context: Context): OkHttpClient {
         baseOkHttpClient?.let { return it }
@@ -54,6 +123,7 @@ object NetworkClient {
                 val builder = OkHttpClient.Builder()
                     .cache(Cache(cacheDir, HTTP_CACHE_SIZE_BYTES))
                     .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+                    .cookieJar(CookieJar.NO_COOKIES)
                     .followRedirects(false)
                     .followSslRedirects(false)
                     .connectTimeout(15, TimeUnit.SECONDS)
@@ -77,16 +147,20 @@ object NetworkClient {
     /**
      * Returns an [OkHttpClient] tailored for Coil and `TvImageProvider`
      * that shares the exact same HTTP/2 [ConnectionPool] and [okhttp3.Dispatcher] as API calls,
-     * follows redirects, and transparently falls back to `/original/` if a sized TMDB image
-     * (`w300`, `w780`, `w1280`, etc.) returns 404 on the Sratim server.
+     * attaches `Authorization: Bearer <token>` strictly on outbound network hops matching the
+     * active Sratim server origin (never leaking to external hosts/redirects), follows redirects,
+     * and transparently falls back to `/original/` if a sized TMDB image (`w300`, `w780`,
+     * `w1280`, etc.) returns 404 on the Sratim server.
      */
     fun getImageOkHttpClient(context: Context): OkHttpClient {
         imageOkHttpClient?.let { return it }
         return synchronized(this) {
             imageOkHttpClient ?: run {
-                val rootClient = getSharedOkHttpClient(context)
+                val appContext = context.applicationContext
+                val rootClient = getSharedOkHttpClient(appContext)
                 rootClient.newBuilder()
                     .apply { interceptors().clear() }
+                    .cookieJar(CookieJar.NO_COOKIES)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .readTimeout(30, TimeUnit.SECONDS)
@@ -108,6 +182,24 @@ object NetworkClient {
                         }
                         response
                     })
+                    .addNetworkInterceptor(Interceptor { chain ->
+                        val request = chain.request()
+                        val auth = resolveActiveAuthForImages(appContext)
+                        if (auth != null && auth.matchesOrigin(request.url)) {
+                            val authed = request.newBuilder()
+                                .header("Authorization", "Bearer ${auth.bearerToken}")
+                                .build()
+                            chain.proceed(authed)
+                        } else {
+                            // Never leak Authorization header to non-server origins or external redirects
+                            val cleaned = if (request.header("Authorization") != null) {
+                                request.newBuilder().removeHeader("Authorization").build()
+                            } else {
+                                request
+                            }
+                            chain.proceed(cleaned)
+                        }
+                    })
                     .build()
                     .also { imageOkHttpClient = it }
             }
@@ -117,6 +209,14 @@ object NetworkClient {
     fun invalidateCaches() {
         baseUrlCache.clear()
         apiCache.clear()
+    }
+
+    fun evictHttpCache() {
+        try {
+            baseOkHttpClient?.cache?.evictAll()
+        } catch (e: Exception) {
+            Log.d(TAG, "Failed to evict HTTP cache: ${e.message}")
+        }
     }
 
     fun getBaseUrl(context: Context, hostInput: String): String {
@@ -164,6 +264,7 @@ object NetworkClient {
         return try {
             val baseUrl = getBaseUrl(context, trimmedHost)
             if (baseUrl.isEmpty()) return null
+            val expectedOrigin = baseUrl.toHttpUrlOrNull() ?: return null
 
             val cleanToken = token?.trim().orEmpty()
             val cacheKey = "$baseUrl|$cleanToken"
@@ -172,13 +273,23 @@ object NetworkClient {
                 apiCache[cacheKey] ?: run {
                     val rootClient = getSharedOkHttpClient(context)
                     val client = if (cleanToken.isNotEmpty()) {
-                        val cookieHeader = "session=$cleanToken"
+                        val bearerHeader = "Bearer $cleanToken"
                         rootClient.newBuilder()
+                            .cookieJar(CookieJar.NO_COOKIES)
                             .addInterceptor { chain ->
-                                val authed = chain.request().newBuilder()
-                                    .header("Cookie", cookieHeader)
-                                    .build()
-                                chain.proceed(authed)
+                                val req = chain.request()
+                                val sameOrigin = req.url.scheme.equals(expectedOrigin.scheme, ignoreCase = true) &&
+                                    req.url.host.equals(expectedOrigin.host, ignoreCase = true) &&
+                                    req.url.port == expectedOrigin.port
+                                val isLoginPath = req.url.encodedPath == "/api/v1/login"
+                                if (sameOrigin && !isLoginPath) {
+                                    val authed = req.newBuilder()
+                                        .header("Authorization", bearerHeader)
+                                        .build()
+                                    chain.proceed(authed)
+                                } else {
+                                    chain.proceed(req)
+                                }
                             }
                             .build()
                     } else {

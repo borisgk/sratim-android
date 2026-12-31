@@ -10,10 +10,15 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.reflect.TypeToken
 import com.rus9n.sratim.core.network.NetworkClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "config")
 
@@ -30,27 +35,78 @@ class ConfigManager(private val context: Context) {
         private val TOKEN = stringPreferencesKey("token")
 
         private val SERVER_LIST_TYPE = object : TypeToken<List<Config>>() {}.type
+        private val migrationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val migrationAttempted = AtomicBoolean(false)
     }
 
     val multiServerStateFlow: Flow<MultiServerState> = context.dataStore.data
-        .map { preferences -> parseState(preferences) }
+        .map { preferences ->
+            val state = parseState(preferences)
+            scheduleEncryptionMigrationIfNeeded(preferences, state)
+            syncActiveImageAuth(state.activeConfig)
+            state
+        }
         .distinctUntilChanged()
 
     val configFlow: Flow<Config> = multiServerStateFlow
         .map { state -> state.activeConfig }
         .distinctUntilChanged()
 
-    private fun parseState(preferences: Preferences): MultiServerState {
-        val rawJson = preferences[SERVERS_JSON]
-        if (rawJson != null) {
-            val parsed: List<Config> = try {
-                NetworkClient.sharedGson.fromJson<List<Config>>(rawJson, SERVER_LIST_TYPE)
-                    ?.map { cfg ->
-                        if (cfg.id.isNotBlank()) cfg else cfg.copy(id = deterministicId(cfg))
+    private fun scheduleEncryptionMigrationIfNeeded(preferences: Preferences, state: MultiServerState) {
+        if (state.servers.isEmpty()) return
+        val rawStored = preferences[SERVERS_JSON]
+        val hasLegacyKeys = preferences[SERVER_URL] != null || preferences[PASSWORD] != null || preferences[TOKEN] != null
+        val needsEncryption = rawStored == null || !SecureConfigCipher.isEncrypted(rawStored) || hasLegacyKeys
+        if (needsEncryption && migrationAttempted.compareAndSet(false, true)) {
+            val appContext = context.applicationContext
+            migrationScope.launch {
+                try {
+                    appContext.dataStore.edit { mutablePrefs ->
+                        val currentRaw = mutablePrefs[SERVERS_JSON]
+                        val stillNeedsMigration = currentRaw == null ||
+                            !SecureConfigCipher.isEncrypted(currentRaw) ||
+                            mutablePrefs[SERVER_URL] != null ||
+                            mutablePrefs[PASSWORD] != null ||
+                            mutablePrefs[TOKEN] != null
+                        if (stillNeedsMigration) {
+                            val current = parseState(mutablePrefs)
+                            if (current.servers.isNotEmpty()) {
+                                writeState(mutablePrefs, current.servers, current.activeServerId)
+                                Log.i("ConfigManager", "Migrated server configuration to Keystore-encrypted storage")
+                            }
+                        }
                     }
-                    ?: emptyList()
-            } catch (e: Exception) {
-                Log.w("ConfigManager", "Failed to parse servers_json, falling back to empty list", e)
+                } catch (e: Exception) {
+                    Log.w("ConfigManager", "Failed to migrate config to encrypted storage", e)
+                }
+            }
+        }
+    }
+
+    private fun syncActiveImageAuth(activeConfig: Config) {
+        if (activeConfig.isValid) {
+            NetworkClient.updateActiveAuth(context.applicationContext, activeConfig)
+        } else {
+            NetworkClient.clearActiveAuth()
+        }
+    }
+
+    private fun parseState(preferences: Preferences): MultiServerState {
+        val rawStored = preferences[SERVERS_JSON]
+        if (rawStored != null) {
+            val decryptedJson = SecureConfigCipher.decryptOrPlaintext(rawStored)
+            val parsed: List<Config> = if (decryptedJson != null) {
+                try {
+                    NetworkClient.sharedGson.fromJson<List<Config>>(decryptedJson, SERVER_LIST_TYPE)
+                        ?.map { cfg ->
+                            if (cfg.id.isNotBlank()) cfg else cfg.copy(id = deterministicId(cfg))
+                        }
+                        ?: emptyList()
+                } catch (e: Exception) {
+                    Log.w("ConfigManager", "Failed to parse servers_json, falling back to empty list", e)
+                    emptyList()
+                }
+            } else {
                 emptyList()
             }
             val storedActiveId = preferences[ACTIVE_SERVER_ID].orEmpty()
@@ -97,10 +153,11 @@ class ConfigManager(private val context: Context) {
             servers.any { it.id == activeId } -> activeId
             else -> servers.first().id
         }
-        preferences[SERVERS_JSON] = NetworkClient.sharedGson.toJson(servers, SERVER_LIST_TYPE)
+        val plainJson = NetworkClient.sharedGson.toJson(servers, SERVER_LIST_TYPE)
+        preferences[SERVERS_JSON] = SecureConfigCipher.encrypt(plainJson)
         preferences[ACTIVE_SERVER_ID] = resolvedActiveId
 
-        // Keep legacy keys cleaned up after migrating to multi-server representation
+        // Keep legacy keys cleaned up after migrating to multi-server encrypted representation
         preferences.remove(SERVER_URL)
         preferences.remove(USERNAME)
         preferences.remove(PASSWORD)
@@ -114,6 +171,7 @@ class ConfigManager(private val context: Context) {
     suspend fun saveServer(config: Config, setActive: Boolean = true): Config {
         val ensured = config.withEnsuredId()
         Log.d("ConfigManager", "Saving server '${ensured.cleanHost}' (id=${ensured.id}, active=$setActive)")
+        var activeAfterSave: Config = ensured
         context.dataStore.edit { preferences ->
             val current = parseState(preferences)
             val existingIdx = current.servers.indexOfFirst { it.id == ensured.id }
@@ -130,7 +188,9 @@ class ConfigManager(private val context: Context) {
                 current.activeServerId
             }
             writeState(preferences, updatedList, nextActiveId)
+            activeAfterSave = updatedList.firstOrNull { it.id == nextActiveId } ?: ensured
         }
+        syncActiveImageAuth(activeAfterSave)
         return ensured
     }
 
@@ -202,6 +262,7 @@ class ConfigManager(private val context: Context) {
             activeLabelResult = newState.displayLabel(chosenActive)
         }
 
+        syncActiveImageAuth(activatedResult)
         Log.d(
             "ConfigManager",
             "Upserted ${entries.size} paired server(s); active='${activatedResult.cleanHost}' (id=${activatedResult.id})"
@@ -213,12 +274,16 @@ class ConfigManager(private val context: Context) {
     }
 
     suspend fun setActiveServer(serverId: String) {
+        var nextActive: Config? = null
         context.dataStore.edit { preferences ->
             val current = parseState(preferences)
-            if (current.servers.any { it.id == serverId }) {
+            val target = current.servers.firstOrNull { it.id == serverId }
+            if (target != null) {
                 writeState(preferences, current.servers, serverId)
+                nextActive = target
             }
         }
+        nextActive?.let { syncActiveImageAuth(it) }
     }
 
     /**
@@ -227,11 +292,13 @@ class ConfigManager(private val context: Context) {
      */
     suspend fun removeServer(serverId: String): Boolean {
         var hasRemaining = false
+        var nextActiveConfig = Config()
         context.dataStore.edit { preferences ->
             val current = parseState(preferences)
             val removedIdx = current.servers.indexOfFirst { it.id == serverId }
             if (removedIdx == -1) {
                 hasRemaining = current.servers.any { it.isValid }
+                nextActiveConfig = current.activeConfig
                 return@edit
             }
             val remaining = current.servers.filterNot { it.id == serverId }
@@ -242,12 +309,15 @@ class ConfigManager(private val context: Context) {
             }
             writeState(preferences, remaining, nextActiveId)
             hasRemaining = remaining.any { it.isValid }
+            nextActiveConfig = remaining.firstOrNull { it.id == nextActiveId } ?: Config()
         }
+        syncActiveImageAuth(nextActiveConfig)
         return hasRemaining
     }
 
     suspend fun updateToken(newToken: String, serverId: String? = null) {
         Log.d("ConfigManager", "Updating session token (serverId=${serverId ?: "active"})")
+        var updatedActive: Config? = null
         context.dataStore.edit { preferences ->
             val current = parseState(preferences)
             val targetId = serverId?.takeIf { it.isNotBlank() } ?: current.activeServerId
@@ -256,6 +326,10 @@ class ConfigManager(private val context: Context) {
                 if (srv.id == targetId) srv.copy(token = newToken) else srv
             }
             writeState(preferences, updated, current.activeServerId)
+            if (targetId == current.activeServerId) {
+                updatedActive = updated.firstOrNull { it.id == targetId }
+            }
         }
+        updatedActive?.let { syncActiveImageAuth(it) }
     }
 }

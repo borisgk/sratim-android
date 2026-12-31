@@ -8,9 +8,10 @@ import com.rus9n.sratim.core.data.Config
 import com.rus9n.sratim.core.data.ConfigManager
 import com.rus9n.sratim.core.data.MultiServerState
 import com.rus9n.sratim.core.data.SratimDataCache
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.Library
-import com.rus9n.sratim.core.network.LoginRequest
 import com.rus9n.sratim.core.network.NetworkClient
+import com.rus9n.sratim.core.network.ReauthResult
 import com.rus9n.sratim.core.network.RecentlyWatchedItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -202,8 +203,8 @@ class MainViewModel(
                     return@launch
                 }
 
-                if (response.code() == 302 || response.code() == 401) {
-                    Log.w("SratimNet", "Session expired (302/401), attempting auto-login")
+                if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                    Log.w("SratimNet", "Session expired (${response.code()}), attempting auto-login")
                     performAutoLogin(config)
                     return@launch
                 }
@@ -275,13 +276,22 @@ class MainViewModel(
             try {
                 val config = configManager.configFlow.first()
                 if (!config.isValid) return@launch
-                val api = NetworkClient.createApi(application, config.serverUrl, config.token) ?: return@launch
-                val recentResponse = api.getRecentlyWatched()
-                if (_uiState.value.activeServerId.isNotEmpty() && _uiState.value.activeServerId != config.id) {
+                var activeConfig = config
+                var api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token) ?: return@launch
+                var recentResponse = api.getRecentlyWatched()
+                if (AuthSessionHelper.isAuthFailureCode(recentResponse.code())) {
+                    val reauth = AuthSessionHelper.reauthenticate(application, configManager, activeConfig)
+                    if (reauth is ReauthResult.Success) {
+                        activeConfig = reauth.updatedConfig
+                        api = NetworkClient.createApi(application, activeConfig.serverUrl, activeConfig.token) ?: return@launch
+                        recentResponse = api.getRecentlyWatched()
+                    }
+                }
+                if (_uiState.value.activeServerId.isNotEmpty() && _uiState.value.activeServerId != activeConfig.id) {
                     return@launch
                 }
                 if (recentResponse.isSuccessful && recentResponse.body()?.success == true) {
-                    val serverBaseUrl = NetworkClient.getBaseUrl(application, config.serverUrl)
+                    val serverBaseUrl = NetworkClient.getBaseUrl(application, activeConfig.serverUrl)
                     val mapped = withContext(Dispatchers.Default) {
                         mapRecentlyWatchedItems(recentResponse.body()?.items.orEmpty(), serverBaseUrl)
                     }
@@ -333,36 +343,21 @@ class MainViewModel(
     }
 
     private suspend fun performAutoLogin(config: Config) {
-        val api = withContext(Dispatchers.IO) {
-            NetworkClient.createApi(application, config.serverUrl)
-        }
-        if (api == null) {
-            handleAuthFailure("Could not initialize re-login")
-            return
-        }
-
-        try {
-            val response = withContext(Dispatchers.IO) {
-                api.login(LoginRequest(config.username, config.password))
-            }
-            val body = response.body()
-            val token = body?.token
-            if (response.isSuccessful && body?.success == true && !token.isNullOrBlank()) {
+        when (val reauth = AuthSessionHelper.reauthenticate(application, configManager, config)) {
+            is ReauthResult.Success -> {
                 Log.i("SratimNet", "Auto-login successful, updating token for server ${config.id}")
-                configManager.updateToken(token, config.id)
                 if (_uiState.value.activeServerId == config.id) {
-                    fetchLibrariesForConfig(config.copy(token = token))
+                    fetchLibrariesForConfig(reauth.updatedConfig)
                 }
-            } else {
-                val error = body?.error ?: "Invalid credentials"
-                Log.e("SratimNet", "Auto-login failed: $error")
-                handleAuthFailure("Session expired and re-login failed: $error")
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            Log.e("SratimNet", "Exception during auto-login", e)
-            handleAuthFailure("Auto-login error: ${e.message}")
+            is ReauthResult.RateLimited -> {
+                Log.w("SratimNet", "Auto-login rate-limited: ${reauth.message}")
+                handleAuthFailure(reauth.message)
+            }
+            is ReauthResult.Failed -> {
+                Log.e("SratimNet", "Auto-login failed: ${reauth.message}")
+                handleAuthFailure("Session expired and re-login failed: ${reauth.message}")
+            }
         }
     }
 

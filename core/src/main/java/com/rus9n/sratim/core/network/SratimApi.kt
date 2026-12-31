@@ -33,6 +33,15 @@ interface SratimApi {
     @POST("api/watch/event")
     suspend fun postWatchEvent(@Body event: WatchEventRequest): Response<Unit>
 
+    @GET("api/v1/playback-token")
+    suspend fun getPlaybackToken(
+        @Query("id") movieId: Int? = null,
+        @Query("episode_id") episodeId: Int? = null
+    ): Response<PlaybackTokenResponse>
+
+    @POST("logout")
+    suspend fun logout(): Response<Unit>
+
     @GET("player")
     suspend fun getPlayerHtml(
         @Query("id") movieId: Int? = null,
@@ -49,7 +58,15 @@ data class LoginResponse(
     @SerializedName("success") val success: Boolean = false,
     @SerializedName("token") val token: String? = null,
     @SerializedName("error") val error: String? = null,
-    @SerializedName("is_admin") val isAdmin: Boolean? = null
+    @SerializedName("is_admin") val isAdmin: Boolean? = null,
+    @SerializedName("retry_after") val retryAfter: Int? = null
+)
+
+data class PlaybackTokenResponse(
+    @SerializedName("success") val success: Boolean = false,
+    @SerializedName("play_token") val playToken: String? = null,
+    @SerializedName("play_token_expires_in") val playTokenExpiresIn: Long? = null,
+    @SerializedName("error") val error: String? = null
 )
 
 data class LibraryResponse(
@@ -81,6 +98,8 @@ data class LibraryItem(
 data class MovieDetailResponse(
     @SerializedName("success") val success: Boolean = false,
     @SerializedName("movie") val movie: MovieDetail? = null,
+    @SerializedName("play_token") val playToken: String? = null,
+    @SerializedName("play_token_expires_in") val playTokenExpiresIn: Long? = null,
     @SerializedName("error") val error: String? = null
 )
 
@@ -124,6 +143,8 @@ data class ShowDetail(
 data class EpisodeDetailResponse(
     @SerializedName("success") val success: Boolean = false,
     @SerializedName("episode") val episode: Episode? = null,
+    @SerializedName("play_token") val playToken: String? = null,
+    @SerializedName("play_token_expires_in") val playTokenExpiresIn: Long? = null,
     @SerializedName("error") val error: String? = null
 )
 

@@ -15,7 +15,9 @@ import androidx.tvprovider.media.tv.WatchNextProgram
 import com.rus9n.sratim.BuildConfig
 import com.rus9n.sratim.R
 import com.rus9n.sratim.core.data.ConfigManager
+import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
+import com.rus9n.sratim.core.network.ReauthResult
 import com.rus9n.sratim.core.network.RecentlyWatchedItem
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
 import kotlinx.coroutines.Dispatchers
@@ -54,15 +56,25 @@ object TvHomeChannelPublisher {
                 return@withContext
             }
 
-            val api = NetworkClient.createApi(appContext, config.serverUrl, config.token)
+            var activeConfig = config
+            var api = NetworkClient.createApi(appContext, activeConfig.serverUrl, activeConfig.token)
                 ?: return@withContext
-            val response = api.getRecentlyWatched()
+            var response = api.getRecentlyWatched()
+            if (AuthSessionHelper.isAuthFailureCode(response.code())) {
+                val reauth = AuthSessionHelper.reauthenticate(appContext, configManager, activeConfig)
+                if (reauth is ReauthResult.Success) {
+                    activeConfig = reauth.updatedConfig
+                    api = NetworkClient.createApi(appContext, activeConfig.serverUrl, activeConfig.token)
+                        ?: return@withContext
+                    response = api.getRecentlyWatched()
+                }
+            }
             if (response.isSuccessful && response.body()?.success == true) {
-                val serverBaseUrl = NetworkClient.getBaseUrl(appContext, config.serverUrl)
+                val serverBaseUrl = NetworkClient.getBaseUrl(appContext, activeConfig.serverUrl)
                 val items = response.body()?.items.orEmpty().map { item ->
                     toUiModel(item, serverBaseUrl)
                 }
-                publishRecentlyWatched(appContext, items, config.id)
+                publishRecentlyWatched(appContext, items, activeConfig.id)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to fetch and publish TV channel", e)

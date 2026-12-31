@@ -923,8 +923,17 @@ fun PasswordStep(
         Row {
             Button(onClick = onBack) { Text("Back") }
             Spacer(modifier = Modifier.width(16.dp))
-            Button(onClick = onTest, enabled = !uiState.isTesting) {
-                Text(if (uiState.isTesting) "Verifying..." else "Verify Login")
+            Button(
+                onClick = onTest,
+                enabled = !uiState.isTesting && uiState.loginCooldownSeconds == 0
+            ) {
+                Text(
+                    when {
+                        uiState.isTesting -> "Verifying..."
+                        uiState.loginCooldownSeconds > 0 -> "Try again in ${uiState.loginCooldownSeconds}s"
+                        else -> "Verify Login"
+                    }
+                )
             }
             Spacer(modifier = Modifier.width(16.dp))
             Button(
