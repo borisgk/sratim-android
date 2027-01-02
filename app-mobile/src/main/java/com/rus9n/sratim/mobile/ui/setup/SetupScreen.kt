@@ -41,6 +41,7 @@ import com.rus9n.sratim.core.viewmodel.SendToTvUiState
 import com.rus9n.sratim.core.viewmodel.SetupMode
 import com.rus9n.sratim.core.viewmodel.SetupUiState
 import com.rus9n.sratim.core.viewmodel.SetupViewModel
+import com.rus9n.sratim.mobile.ui.common.MobilePrivacyPolicyFooter
 import com.rus9n.sratim.mobile.update.MobileUpdateUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -182,11 +183,8 @@ fun SetupScreen(
                         onManualSetup = viewModel::skipAutoDiscoveryToManualSetup
                     )
                     Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "v${com.rus9n.sratim.mobile.BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.Gray,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                    MobilePrivacyPolicyFooter(
+                        modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
             }
@@ -243,11 +241,8 @@ fun SetupScreen(
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "v${com.rus9n.sratim.mobile.BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.Gray,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                    MobilePrivacyPolicyFooter(
+                        modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
             }
@@ -481,13 +476,8 @@ private fun ServerManagementList(
             }
         }
 
-        Text(
-            text = "v${com.rus9n.sratim.mobile.BuildConfig.VERSION_NAME}",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.Gray,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(vertical = 8.dp)
+        MobilePrivacyPolicyFooter(
+            modifier = Modifier.padding(vertical = 4.dp)
         )
     }
 }

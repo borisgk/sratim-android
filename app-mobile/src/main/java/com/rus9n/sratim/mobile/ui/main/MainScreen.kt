@@ -30,6 +30,7 @@ import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.viewmodel.MainViewModel
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
 import com.rus9n.sratim.core.viewmodel.ServerChipUiModel
+import com.rus9n.sratim.mobile.ui.common.MobilePrivacyPolicyFooter
 import com.rus9n.sratim.mobile.update.MobileUpdateUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +92,11 @@ fun MainScreen(
                         OutlinedButton(onClick = onSettingsClick) { Text("Manage Servers") }
                     }
                 }
+                MobilePrivacyPolicyFooter(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp),
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -150,6 +156,15 @@ fun MainScreen(
                         MobileLibraryRowCard(
                             library = library,
                             onLibraryClick = onLibraryClick,
+                        )
+                    }
+
+                    item(
+                        key = "privacy_policy_footer",
+                        contentType = "footer",
+                    ) {
+                        MobilePrivacyPolicyFooter(
+                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                         )
                     }
                 }

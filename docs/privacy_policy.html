@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy — Sratim</title>
+  <link rel="canonical" href="https://sratim.rus9n.com/privacy_policy.html">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #1a1a1a;
+      --muted: #555555;
+      --border: #e0e0e0;
+      --accent: #0b57d0;
+      --card: #f7f9fc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #121212;
+        --fg: #eaeaea;
+        --muted: #a8a8a8;
+        --border: #2c2c2c;
+        --accent: #8ab4f8;
+        --card: #1c1e22;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.65;
+      margin: 0;
+      padding: 2rem 1.25rem 4rem;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    h1 { font-size: 2rem; margin-bottom: 0.25rem; }
+    h2 { font-size: 1.25rem; margin-top: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 0.35rem; }
+    .meta { color: var(--muted); font-size: 0.95rem; margin-bottom: 1.75rem; }
+    .summary {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+      margin: 1.5rem 0;
+    }
+    a { color: var(--accent); }
+    ul { padding-left: 1.35rem; }
+    li { margin-bottom: 0.45rem; }
+    code { font-size: 0.92em; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Privacy Policy for Sratim</h1>
+  <p class="meta">
+    Application: <strong>Sratim</strong> (Android &amp; Android TV, package <code>com.rus9n.sratim</code>)<br>
+    Developer: <strong>Boris Kimel</strong><br>
+    Effective Date: <strong>January 2, 2027</strong>
+  </p>
+
+  <div class="summary">
+    <strong>Summary:</strong> Sratim is a client application for your own self-hosted Sratim media server.
+    The developer does <strong>not</strong> operate any central user database, analytics service, advertising network,
+    or telemetry server, and does <strong>not</strong> collect, store, or sell your personal information, login credentials,
+    media library contents, or viewing history.
+  </div>
+
+  <h2>1. Scope of This Policy</h2>
+  <p>
+    This Privacy Policy applies to the <strong>Sratim</strong> mobile and Android TV / Google TV applications
+    (<code>com.rus9n.sratim</code>) distributed via Google Play and official GitHub Releases. Sratim does not include
+    any media content of its own; it connects solely to self-hosted Sratim server instances configured by you.
+  </p>
+
+  <h2>2. Information We (the Developer) Collect</h2>
+  <p>
+    <strong>None.</strong> The developer does not operate backend servers that receive data from the Sratim app.
+    We do not collect names, email addresses, phone numbers, precise or coarse geographic location, contacts,
+    advertising identifiers, media library metadata, or watch history.
+  </p>
+
+  <h2>3. Data Stored Locally on Your Device and Sent to Your Self-Hosted Server</h2>
+  <ul>
+    <li>
+      <strong>Self-Hosted Server Profiles &amp; Credentials:</strong> When you configure one or more self-hosted Sratim
+      servers, the server address (URL or IP), username, password, and session Bearer token are stored locally in the
+      app's private storage encrypted with a device-bound AES-256-GCM key in the <strong>Android Keystore</strong>.
+      These credentials are transmitted <strong>only</strong> to the self-hosted server origin you configured
+      (over HTTPS for remote hosts, or HTTP when connecting directly to a private local network IP address).
+    </li>
+    <li>
+      <strong>Playback &amp; Watch Progress:</strong> Media browsing requests, streaming tokens, and playback progress
+      (such as current episode/movie playback position and duration) are exchanged directly between your device and
+      your configured self-hosted Sratim server so you can resume playback across devices connected to your server.
+    </li>
+    <li>
+      <strong>Local Caches &amp; Preferences:</strong> App settings (such as Auto-Play Next Episode and update notification
+      snooze preferences) and temporary HTTP/artwork caches are stored locally inside the app's sandboxed storage and can
+      be cleared at any time via Android system settings or by removing saved servers in the app.
+    </li>
+    <li>
+      <strong>Android Auto Backup:</strong> Standard Android system backup may back up app preference files to your own
+      Google Account according to your device's backup settings. Hardware-backed Android Keystore encryption keys never
+      leave your device.
+    </li>
+  </ul>
+
+  <h2>4. Local Network Discovery &amp; QR Code TV Pairing</h2>
+  <ul>
+    <li>
+      <strong>Local Network Discovery:</strong> When you choose to search for a local server, Sratim inspects your device's
+      private LAN IPv4 subnet interface to locate a Sratim server on your local network or verify whether a server IP is on
+      the same subnet. Sratim does not request location or Wi-Fi scanning permissions, and local network addresses are never
+      transmitted to the developer.
+    </li>
+    <li>
+      <strong>Peer-to-Peer QR Pairing:</strong> When pairing an Android TV with your phone, Sratim runs a temporary local
+      pairing listener on your LAN and transfers your selected server profile directly over your local network using
+      end-to-end ephemeral encryption (ECDH P-256 + AES-256-GCM). Pairing data never passes through external servers.
+    </li>
+    <li>
+      <strong>Camera / QR Code Scanning (Mobile):</strong> On phones and tablets, QR code scanning uses the
+      <strong>Google Code Scanner</strong> API provided by Google Play Services. Sratim does <strong>not</strong> request
+      the Android <code>CAMERA</code> permission and never accesses, captures, or stores raw camera images or video;
+      Google Play Services processes the camera feed on-device and returns only the decoded pairing QR string to Sratim.
+    </li>
+  </ul>
+
+  <h2>5. Android TV Home Screen Integration</h2>
+  <p>
+    On Android TV and Google TV devices, Sratim uses system TV channel permissions (<code>READ_EPG_DATA</code> and
+    <code>WRITE_EPG_DATA</code>) solely on-device to display your "Continue Watching" / "Watch Next" items and cached
+    artwork thumbnails from your active self-hosted server on your TV's home screen launcher. When you remove your server
+    from Sratim, these home screen entries are cleared.
+  </p>
+
+  <h2>6. Third-Party Services &amp; SDKs</h2>
+  <p>
+    Sratim contains <strong>no</strong> advertising SDKs and does not share data with data brokers or marketers.
+    The app interacts only with the following platform and open-source infrastructure services:
+  </p>
+  <ul>
+    <li>
+      <strong>Google Play Services — Google Code Scanner / ML Kit (Mobile App):</strong> Used on mobile devices to scan
+      TV pairing QR codes. As documented by Google ML Kit, the underlying Google ML Kit SDK may automatically collect
+      technical diagnostics (such as crash logs, API initialization status, and performance latency metrics) and device
+      or installation identifiers to maintain and improve the ML Kit service, governed by the
+      <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google Privacy Policy</a>.
+    </li>
+    <li>
+      <strong>Google Play In-App Updates API (Mobile App):</strong> Used on mobile devices to check for and install app
+      updates through the on-device Google Play Store client, governed by the
+      <a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google Privacy Policy</a>.
+    </li>
+    <li>
+      <strong>GitHub Releases API (Android TV App):</strong> On Android TV devices, Sratim periodically sends an
+      unauthenticated HTTPS <code>GET</code> request to
+      <code>https://api.github.com/repos/borisgk/sratim-android/releases/latest</code> to check whether a newer app
+      version has been published. No user credentials or personal identifiers are sent by Sratim; as with any standard
+      HTTPS request, GitHub receives standard network request metadata (such as IP address and app version
+      <code>User-Agent</code>) subject to the
+      <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener noreferrer">GitHub Privacy Statement</a>.
+    </li>
+  </ul>
+
+  <h2>7. Data Retention &amp; Deletion</h2>
+  <p>
+    Because the developer does not collect or store user data on developer servers, there is no developer-held user record
+    to delete. You have full control over all data stored on your device and on your own self-hosted server:
+  </p>
+  <ul>
+    <li>You can remove any saved server profile at any time from Sratim's Server Settings screen.</li>
+    <li>You can erase all locally stored data, caches, and encrypted credentials by clearing app storage or uninstalling Sratim.</li>
+    <li>Any accounts or watch history on your self-hosted Sratim server are controlled and managed solely by you or your server administrator.</li>
+  </ul>
+
+  <h2>8. Children's Privacy</h2>
+  <p>
+    Sratim is a general-audience technical client for self-hosted media servers and is not directed at children under the
+    age of 13. We do not knowingly collect personal information from children.
+  </p>
+
+  <h2>9. Changes to This Privacy Policy</h2>
+  <p>
+    We may update this Privacy Policy from time to time to reflect changes in app functionality or legal requirements.
+    Any updates will be posted at <a href="https://sratim.rus9n.com/privacy_policy.html">https://sratim.rus9n.com/privacy_policy.html</a>
+    with an updated Effective Date.
+  </p>
+
+  <h2>10. Contact Us</h2>
+  <p>
+    If you have any questions or concerns about this Privacy Policy or Sratim's privacy practices, please contact:<br>
+    Email: <a href="mailto:bgkimel@gmail.com">bgkimel@gmail.com</a><br>
+    GitHub: <a href="https://github.com/borisgk/sratim-android/issues" rel="noopener noreferrer">https://github.com/borisgk/sratim-android/issues</a>
+  </p>
+</main>
+</body>
+</html>

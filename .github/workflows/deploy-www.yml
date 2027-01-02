@@ -1,0 +1,48 @@
+name: Deploy Static Web Pages
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "docs/**"
+      - ".github/workflows/deploy-www.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy-www:
+    name: Publish docs/ to sratim.rus9n.com
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Deploy static pages to /srv/www/sratim on jlm.rus9n.com
+        env:
+          JLM_WWW_SSH_KEY: ${{ secrets.JLM_WWW_SSH_KEY }}
+        run: |
+          if [ -z "$JLM_WWW_SSH_KEY" ]; then
+            echo "::error::JLM_WWW_SSH_KEY secret is not configured."
+            exit 1
+          fi
+
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$JLM_WWW_SSH_KEY" > ~/.ssh/jlm_www_deploy
+          chmod 600 ~/.ssh/jlm_www_deploy
+
+          # Pin jlm.rus9n.com Ed25519 host key
+          echo "jlm.rus9n.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPheh/QrvTjcunTtZaYgKSdWvWUSXdmbmAMUcA2EIZw0" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+          # Stream docs/ contents to restricted /home/borisk/.local/bin/sratim-www-deploy handler
+          (
+            cd docs
+            find . -mindepth 1 ! -name '.DS_Store' -print0 \
+              | tar --null -czf - --files-from=-
+          ) | ssh -i ~/.ssh/jlm_www_deploy \
+                -o BatchMode=yes \
+                -o StrictHostKeyChecking=yes \
+                -o UserKnownHostsFile=~/.ssh/known_hosts \
+                borisk@jlm.rus9n.com deploy
+
+          rm -f ~/.ssh/jlm_www_deploy

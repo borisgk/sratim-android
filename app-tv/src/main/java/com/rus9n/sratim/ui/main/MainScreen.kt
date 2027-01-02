@@ -69,6 +69,8 @@ import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.viewmodel.MainViewModel
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
 import com.rus9n.sratim.core.viewmodel.ServerChipUiModel
+import com.rus9n.sratim.ui.common.TvPrivacyPolicyFooter
+import com.rus9n.sratim.ui.common.TvPrivacyPolicyModal
 import com.rus9n.sratim.update.TvUpdateUiState
 import kotlinx.coroutines.yield
 
@@ -94,6 +96,7 @@ fun MainScreen(
     val hasUpdateBanner = !updateUiState.availableVersion.isNullOrBlank()
     var hasRequestedInitialFocus by rememberSaveable { mutableStateOf(false) }
     var showServerSwitcherModal by remember { mutableStateOf(false) }
+    var showPrivacyPolicyModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.activeServerId) {
         hasRequestedInitialFocus = false
@@ -138,6 +141,12 @@ fun MainScreen(
                     }
                 }
             }
+            TvPrivacyPolicyFooter(
+                onOpenPrivacyPolicy = { showPrivacyPolicyModal = true },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp),
+            )
         } else {
             Column(
                 modifier = Modifier
@@ -264,6 +273,13 @@ fun MainScreen(
                         )
                     }
                 }
+
+                TvPrivacyPolicyFooter(
+                    onOpenPrivacyPolicy = { showPrivacyPolicyModal = true },
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 36.dp),
+                )
             }
         }
 
@@ -284,6 +300,14 @@ fun MainScreen(
                 },
                 onDismiss = {
                     showServerSwitcherModal = false
+                },
+            )
+        }
+
+        if (showPrivacyPolicyModal) {
+            TvPrivacyPolicyModal(
+                onDismiss = {
+                    showPrivacyPolicyModal = false
                 },
             )
         }

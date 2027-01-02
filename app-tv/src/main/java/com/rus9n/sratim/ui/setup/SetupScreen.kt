@@ -69,6 +69,8 @@ import com.rus9n.sratim.core.viewmodel.ConnectionResult
 import com.rus9n.sratim.core.viewmodel.SetupMode
 import com.rus9n.sratim.core.viewmodel.SetupUiState
 import com.rus9n.sratim.core.viewmodel.SetupViewModel
+import com.rus9n.sratim.ui.common.TvPrivacyPolicyFooter
+import com.rus9n.sratim.ui.common.TvPrivacyPolicyModal
 import com.rus9n.sratim.update.TvUpdateUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -87,6 +89,7 @@ fun SetupScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var pendingDeleteServer by remember { mutableStateOf<Config?>(null) }
+    var showPrivacyPolicyModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.isComplete) {
         if (uiState.isComplete) {
@@ -232,10 +235,8 @@ fun SetupScreen(
                     }
                 }
 
-                Text(
-                    text = "v${com.rus9n.sratim.BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray,
+                TvPrivacyPolicyFooter(
+                    onOpenPrivacyPolicy = { showPrivacyPolicyModal = true },
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
@@ -252,6 +253,12 @@ fun SetupScreen(
                         viewModel.deleteServer(server.id)
                     },
                     onDismiss = { pendingDeleteServer = null }
+                )
+            }
+
+            if (showPrivacyPolicyModal) {
+                TvPrivacyPolicyModal(
+                    onDismiss = { showPrivacyPolicyModal = false }
                 )
             }
         }
