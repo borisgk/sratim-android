@@ -46,6 +46,7 @@ import com.rus9n.sratim.ui.main.MainScreen
 import com.rus9n.sratim.ui.playback.PlaybackScreen
 import com.rus9n.sratim.ui.setup.SetupScreen
 import com.rus9n.sratim.ui.theme.SratimTheme
+import com.rus9n.sratim.update.TvUpdateViewModel
 
 class MainActivity : ComponentActivity() {
     private var deepLinkUri by mutableStateOf<Uri?>(null)
@@ -118,6 +119,10 @@ fun AppNavigation(
 
     val navController = rememberNavController()
     val context = LocalContext.current
+    val updateVm: TvUpdateViewModel = viewModel {
+        TvUpdateViewModel(context.applicationContext as Application, configManager)
+    }
+    val updateUiState by updateVm.uiState.collectAsStateWithLifecycle()
     val initialStartDestination = remember {
         if (resolvedConfig.isValid) "main" else "setup"
     }
@@ -194,8 +199,15 @@ fun AppNavigation(
             SetupScreen(
                 viewModel = vm,
                 isSettings = true,
-                onCancel = { navController.popBackStack() },
+                updateUiState = updateUiState,
+                onCheckForUpdates = { updateVm.checkForUpdate(forceManual = true) },
+                onOpenPlayStoreUpdate = { TvUpdateViewModel.openPlayStoreForUpdate(context) },
+                onCancel = {
+                    updateVm.clearStatusMessage()
+                    navController.popBackStack()
+                },
                 onComplete = {
+                    updateVm.clearStatusMessage()
                     navController.navigate("main") {
                         popUpTo(0) { inclusive = true }
                     }
@@ -207,10 +219,11 @@ fun AppNavigation(
                 MainViewModel(context.applicationContext as Application, configManager)
             }
             val lifecycleOwner = LocalLifecycleOwner.current
-            DisposableEffect(lifecycleOwner) {
+            DisposableEffect(lifecycleOwner, updateVm) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         vm.refreshRecentlyWatchedIfNeeded()
+                        updateVm.checkForUpdate(forceManual = false)
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -232,6 +245,9 @@ fun AppNavigation(
             }
             MainScreen(
                 viewModel = vm,
+                updateUiState = updateUiState,
+                onUpdateClick = { TvUpdateViewModel.openPlayStoreForUpdate(context) },
+                onSnoozeUpdateClick = updateVm::snoozeAvailableUpdate,
                 onLibraryClick = { libraryId ->
                     navController.navigate("library/$libraryId")
                 },

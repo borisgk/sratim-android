@@ -30,11 +30,14 @@ import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.viewmodel.MainViewModel
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
 import com.rus9n.sratim.core.viewmodel.ServerChipUiModel
+import com.rus9n.sratim.mobile.update.MobileUpdateUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
+    updateUiState: MobileUpdateUiState = MobileUpdateUiState(),
+    onCompleteUpdate: () -> Unit = {},
     onLibraryClick: (Int) -> Unit,
     onItemClick: (id: Int, type: String, showId: Int?) -> Unit = { _, _, _ -> },
     onSettingsClick: () -> Unit = {},
@@ -94,6 +97,18 @@ fun MainScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    if (updateUiState.isDownloaded || updateUiState.isDownloading) {
+                        item(
+                            key = "mobile_update_banner",
+                            contentType = "mobile_update_banner",
+                        ) {
+                            MobileUpdateBanner(
+                                updateUiState = updateUiState,
+                                onCompleteUpdate = onCompleteUpdate,
+                            )
+                        }
+                    }
+
                     if (uiState.recentlyWatched.isNotEmpty()) {
                         item(
                             key = "recently_watched_section",
@@ -356,6 +371,71 @@ private fun MobileRecentlyWatchedCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileUpdateBanner(
+    updateUiState: MobileUpdateUiState,
+    onCompleteUpdate: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF1A2421),
+        border = BorderStroke(1.dp, Color(0xFF4CAF50).copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (updateUiState.isDownloaded) {
+                            "Update ready to install"
+                        } else {
+                            "Downloading Sratim update…"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = if (updateUiState.isDownloaded) {
+                            "Restart Sratim to finish updating."
+                        } else {
+                            "You can keep browsing while it downloads."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.LightGray,
+                    )
+                }
+
+                if (updateUiState.isDownloaded) {
+                    Button(
+                        onClick = onCompleteUpdate,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text("Restart")
+                    }
+                }
+            }
+
+            if (updateUiState.isDownloading) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val progress = updateUiState.downloadProgress
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
         }

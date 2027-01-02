@@ -41,6 +41,7 @@ import com.rus9n.sratim.core.viewmodel.SendToTvUiState
 import com.rus9n.sratim.core.viewmodel.SetupMode
 import com.rus9n.sratim.core.viewmodel.SetupUiState
 import com.rus9n.sratim.core.viewmodel.SetupViewModel
+import com.rus9n.sratim.mobile.update.MobileUpdateUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,6 +50,9 @@ fun SetupScreen(
     onComplete: () -> Unit,
     isSettings: Boolean = false,
     autoLaunchSendToTv: Boolean = false,
+    updateUiState: MobileUpdateUiState = MobileUpdateUiState(),
+    onCheckForUpdates: (() -> Unit)? = null,
+    onCompleteUpdate: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -144,6 +148,9 @@ fun SetupScreen(
                     onRequestDeleteServer = { pendingDeleteServer = it },
                     onAddServer = viewModel::startAddServer,
                     onSendToTv = startTvQrScan,
+                    updateUiState = updateUiState,
+                    onCheckForUpdates = onCheckForUpdates,
+                    onCompleteUpdate = onCompleteUpdate,
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Color.Black)
@@ -376,6 +383,9 @@ private fun ServerManagementList(
     onRequestDeleteServer: (Config) -> Unit,
     onAddServer: () -> Unit,
     onSendToTv: () -> Unit,
+    updateUiState: MobileUpdateUiState,
+    onCheckForUpdates: (() -> Unit)?,
+    onCompleteUpdate: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -426,6 +436,48 @@ private fun ServerManagementList(
                         Text("Send to TV via QR Code")
                     }
                 }
+            }
+        }
+
+        if (onCheckForUpdates != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            if (updateUiState.isDownloaded && onCompleteUpdate != null) {
+                Button(
+                    onClick = onCompleteUpdate,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Restart to Install Update")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onCheckForUpdates,
+                    enabled = !updateUiState.isChecking && !updateUiState.isDownloading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (updateUiState.isChecking) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Checking for updates…")
+                    } else if (updateUiState.isDownloading) {
+                        Text("Downloading update…")
+                    } else {
+                        Text("Check for Updates")
+                    }
+                }
+            }
+            updateUiState.statusMessage?.let { status ->
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (updateUiState.isDownloaded) Color(0xFF81C784) else Color.LightGray,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                )
             }
         }
 

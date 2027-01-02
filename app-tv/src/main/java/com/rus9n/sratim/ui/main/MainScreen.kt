@@ -62,18 +62,23 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.viewmodel.MainViewModel
 import com.rus9n.sratim.core.viewmodel.RecentlyWatchedUiModel
 import com.rus9n.sratim.core.viewmodel.ServerChipUiModel
+import com.rus9n.sratim.update.TvUpdateUiState
 import kotlinx.coroutines.yield
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
+    updateUiState: TvUpdateUiState = TvUpdateUiState(),
+    onUpdateClick: () -> Unit = {},
+    onSnoozeUpdateClick: () -> Unit = {},
     onLibraryClick: (Int) -> Unit,
     onItemClick: (id: Int, type: String, showId: Int?) -> Unit = { _, _, _ -> },
     onSettingsClick: () -> Unit = {},
@@ -84,6 +89,9 @@ fun MainScreen(
     val firstContentFocusRequester = remember { FocusRequester() }
     val serverSwitcherFocusRequester = remember { FocusRequester() }
     val settingsFocusRequester = remember { FocusRequester() }
+    val updateNowFocusRequester = remember { FocusRequester() }
+    val updateLaterFocusRequester = remember { FocusRequester() }
+    val hasUpdateBanner = !updateUiState.availableVersion.isNullOrBlank()
     var hasRequestedInitialFocus by rememberSaveable { mutableStateOf(false) }
     var showServerSwitcherModal by remember { mutableStateOf(false) }
 
@@ -137,6 +145,24 @@ fun MainScreen(
                     .verticalScroll(scrollState)
                     .padding(vertical = 36.dp),
             ) {
+                updateUiState.availableVersion?.let { latestVersion ->
+                    TvUpdateAvailableBanner(
+                        versionTag = latestVersion,
+                        updateNowFocusRequester = updateNowFocusRequester,
+                        updateLaterFocusRequester = updateLaterFocusRequester,
+                        downTargetFocusRequester = serverSwitcherFocusRequester,
+                        onUpdateClick = onUpdateClick,
+                        onLaterClick = {
+                            onSnoozeUpdateClick()
+                            try {
+                                firstContentFocusRequester.requestFocus()
+                            } catch (_: Exception) {
+                            }
+                        },
+                        modifier = Modifier.padding(start = 48.dp, end = 48.dp, bottom = 20.dp),
+                    )
+                }
+
                 if (uiState.recentlyWatched.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -156,6 +182,7 @@ fun MainScreen(
                             serverSwitcherFocusRequester = serverSwitcherFocusRequester,
                             settingsFocusRequester = settingsFocusRequester,
                             firstContentFocusRequester = firstContentFocusRequester,
+                            upTargetFocusRequester = if (hasUpdateBanner) updateNowFocusRequester else null,
                         )
                     }
 
@@ -203,6 +230,7 @@ fun MainScreen(
                             serverSwitcherFocusRequester = serverSwitcherFocusRequester,
                             settingsFocusRequester = settingsFocusRequester,
                             firstContentFocusRequester = firstContentFocusRequester,
+                            upTargetFocusRequester = if (hasUpdateBanner) updateNowFocusRequester else null,
                         )
                     }
                 }
@@ -264,6 +292,82 @@ fun MainScreen(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
+private fun TvUpdateAvailableBanner(
+    versionTag: String,
+    updateNowFocusRequester: FocusRequester,
+    updateLaterFocusRequester: FocusRequester,
+    downTargetFocusRequester: FocusRequester,
+    onUpdateClick: () -> Unit,
+    onLaterClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF141E1B))
+            .border(BorderStroke(1.dp, Color(0xFF4CAF50).copy(alpha = 0.45f)), RoundedCornerShape(12.dp))
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF4CAF50)),
+            )
+            Column {
+                Text(
+                    text = "Update available: $versionTag",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+                Text(
+                    text = "Opens Google Play Store to install the latest version",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.LightGray,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(16.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = onUpdateClick,
+                modifier = Modifier
+                    .focusRequester(updateNowFocusRequester)
+                    .focusProperties {
+                        down = downTargetFocusRequester
+                        right = updateLaterFocusRequester
+                    },
+            ) {
+                Text("Update")
+            }
+            OutlinedButton(
+                onClick = onLaterClick,
+                modifier = Modifier
+                    .focusRequester(updateLaterFocusRequester)
+                    .focusProperties {
+                        down = downTargetFocusRequester
+                        left = updateNowFocusRequester
+                    },
+            ) {
+                Text("Later")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
 private fun HeaderActionRow(
     activeServerLabel: String,
     onServerSwitcherClick: () -> Unit,
@@ -271,6 +375,7 @@ private fun HeaderActionRow(
     serverSwitcherFocusRequester: FocusRequester,
     settingsFocusRequester: FocusRequester,
     firstContentFocusRequester: FocusRequester,
+    upTargetFocusRequester: FocusRequester? = null,
 ) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -284,6 +389,9 @@ private fun HeaderActionRow(
                 .focusProperties {
                     down = firstContentFocusRequester
                     right = settingsFocusRequester
+                    if (upTargetFocusRequester != null) {
+                        up = upTargetFocusRequester
+                    }
                 },
         )
         SettingsHeaderButton(
@@ -293,6 +401,9 @@ private fun HeaderActionRow(
                 .focusProperties {
                     down = firstContentFocusRequester
                     left = serverSwitcherFocusRequester
+                    if (upTargetFocusRequester != null) {
+                        up = upTargetFocusRequester
+                    }
                 },
         )
     }

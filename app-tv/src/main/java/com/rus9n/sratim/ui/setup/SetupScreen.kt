@@ -69,6 +69,7 @@ import com.rus9n.sratim.core.viewmodel.ConnectionResult
 import com.rus9n.sratim.core.viewmodel.SetupMode
 import com.rus9n.sratim.core.viewmodel.SetupUiState
 import com.rus9n.sratim.core.viewmodel.SetupViewModel
+import com.rus9n.sratim.update.TvUpdateUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -79,6 +80,9 @@ fun SetupScreen(
     viewModel: SetupViewModel,
     onComplete: () -> Unit,
     isSettings: Boolean = false,
+    updateUiState: TvUpdateUiState = TvUpdateUiState(),
+    onCheckForUpdates: (() -> Unit)? = null,
+    onOpenPlayStoreUpdate: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -149,6 +153,9 @@ fun SetupScreen(
                             onRequestDeleteServer = { pendingDeleteServer = it },
                             onAddServer = viewModel::startAddServer,
                             onDone = onCancel,
+                            updateUiState = updateUiState,
+                            onCheckForUpdates = onCheckForUpdates,
+                            onOpenPlayStoreUpdate = onOpenPlayStoreUpdate,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -588,6 +595,9 @@ private fun TvServerManagementList(
     onRequestDeleteServer: (Config) -> Unit,
     onAddServer: () -> Unit,
     onDone: (() -> Unit)?,
+    updateUiState: TvUpdateUiState,
+    onCheckForUpdates: (() -> Unit)?,
+    onOpenPlayStoreUpdate: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val firstActionFocusRequester = remember { FocusRequester() }
@@ -716,11 +726,41 @@ private fun TvServerManagementList(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Add Server")
             }
+
+            if (updateUiState.availableVersion != null && onOpenPlayStoreUpdate != null) {
+                Button(onClick = onOpenPlayStoreUpdate) {
+                    Text("Update to ${updateUiState.availableVersion}")
+                }
+            } else if (onCheckForUpdates != null) {
+                Button(
+                    onClick = onCheckForUpdates,
+                    enabled = !updateUiState.isChecking
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (updateUiState.isChecking) "Checking…" else "Check for Updates")
+                }
+            }
+
             if (onDone != null) {
                 Button(onClick = onDone) {
                     Text("Back")
                 }
             }
+        }
+
+        updateUiState.statusMessage?.let { status ->
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (updateUiState.availableVersion != null) Color(0xFF81C784) else Color.LightGray,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

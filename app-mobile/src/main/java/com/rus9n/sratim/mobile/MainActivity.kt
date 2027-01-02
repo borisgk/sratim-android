@@ -1,9 +1,12 @@
 package com.rus9n.sratim.mobile
 
+import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,6 +40,7 @@ import com.rus9n.sratim.mobile.ui.main.MainScreen
 import com.rus9n.sratim.mobile.ui.playback.PlaybackScreen
 import com.rus9n.sratim.mobile.ui.setup.SetupScreen
 import com.rus9n.sratim.mobile.ui.theme.SratimTheme
+import com.rus9n.sratim.mobile.update.MobileUpdateViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +73,19 @@ fun AppNavigation(configManager: ConfigManager) {
 
     val navController = rememberNavController()
     val context = LocalContext.current
+    val updateVm: MobileUpdateViewModel = viewModel {
+        MobileUpdateViewModel(context.applicationContext as Application, configManager)
+    }
+    val updateUiState by updateVm.uiState.collectAsStateWithLifecycle()
+    val updateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            updateVm.onUpdateFlowAccepted()
+        } else {
+            updateVm.onUpdateFlowDismissed()
+        }
+    }
     val initialStartDestination = remember {
         if (resolvedConfig.isValid) "main" else "setup"
     }
@@ -131,8 +148,15 @@ fun AppNavigation(configManager: ConfigManager) {
                 viewModel = vm,
                 isSettings = true,
                 autoLaunchSendToTv = autoLaunchSendToTv,
-                onCancel = { navController.popBackStack() },
+                updateUiState = updateUiState,
+                onCheckForUpdates = { updateVm.checkForUpdate(updateLauncher, forceManual = true) },
+                onCompleteUpdate = updateVm::completeUpdate,
+                onCancel = {
+                    updateVm.clearStatusMessage()
+                    navController.popBackStack()
+                },
                 onComplete = {
+                    updateVm.clearStatusMessage()
                     navController.navigate("main") {
                         popUpTo(0) { inclusive = true }
                     }
@@ -144,10 +168,11 @@ fun AppNavigation(configManager: ConfigManager) {
                 MainViewModel(context.applicationContext as Application, configManager)
             }
             val lifecycleOwner = LocalLifecycleOwner.current
-            DisposableEffect(lifecycleOwner) {
+            DisposableEffect(lifecycleOwner, updateVm) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         vm.refreshRecentlyWatchedIfNeeded()
+                        updateVm.checkForUpdate(updateLauncher, forceManual = false)
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -155,6 +180,8 @@ fun AppNavigation(configManager: ConfigManager) {
             }
             MainScreen(
                 viewModel = vm,
+                updateUiState = updateUiState,
+                onCompleteUpdate = updateVm::completeUpdate,
                 onLibraryClick = { libraryId ->
                     navController.navigate("library/$libraryId")
                 },

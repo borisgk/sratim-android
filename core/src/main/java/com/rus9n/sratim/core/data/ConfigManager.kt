@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.google.gson.reflect.TypeToken
@@ -16,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -29,6 +31,14 @@ class ConfigManager(private val context: Context) {
         private val SERVERS_JSON = stringPreferencesKey("servers_json")
         private val ACTIVE_SERVER_ID = stringPreferencesKey("active_server_id")
         private val AUTO_PLAY_NEXT_EPISODE = booleanPreferencesKey("auto_play_next_episode")
+
+        // In-app update check throttle, 12-hour snooze, and GitHub ETag cache
+        private val UPDATE_LAST_CHECK_MS = longPreferencesKey("update_last_check_ms")
+        private val UPDATE_SNOOZED_VERSION = stringPreferencesKey("update_snoozed_version")
+        private val UPDATE_SNOOZED_UNTIL_MS = longPreferencesKey("update_snoozed_until_ms")
+        private val UPDATE_GITHUB_ETAG = stringPreferencesKey("update_github_etag")
+        private val UPDATE_CACHED_LATEST_TAG = stringPreferencesKey("update_cached_latest_tag")
+        private val UPDATE_CACHED_PUBLISHED_MS = longPreferencesKey("update_cached_published_ms")
 
         // Legacy single-server keys (migrated seamlessly in-place)
         private val SERVER_URL = stringPreferencesKey("server_url")
@@ -61,6 +71,57 @@ class ConfigManager(private val context: Context) {
     suspend fun setAutoPlayNext(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[AUTO_PLAY_NEXT_EPISODE] = enabled
+        }
+    }
+
+    data class UpdatePrefs(
+        val lastCheckMs: Long = 0L,
+        val snoozedVersion: String = "",
+        val snoozedUntilMs: Long = 0L,
+        val githubEtag: String = "",
+        val cachedLatestTag: String = "",
+        val cachedPublishedAtMs: Long = 0L
+    )
+
+    suspend fun getUpdatePrefs(): UpdatePrefs {
+        val prefs = context.dataStore.data.first()
+        return UpdatePrefs(
+            lastCheckMs = prefs[UPDATE_LAST_CHECK_MS] ?: 0L,
+            snoozedVersion = prefs[UPDATE_SNOOZED_VERSION].orEmpty(),
+            snoozedUntilMs = prefs[UPDATE_SNOOZED_UNTIL_MS] ?: 0L,
+            githubEtag = prefs[UPDATE_GITHUB_ETAG].orEmpty(),
+            cachedLatestTag = prefs[UPDATE_CACHED_LATEST_TAG].orEmpty(),
+            cachedPublishedAtMs = prefs[UPDATE_CACHED_PUBLISHED_MS] ?: 0L
+        )
+    }
+
+    suspend fun recordUpdateCheckTime(nowMs: Long) {
+        context.dataStore.edit { preferences ->
+            preferences[UPDATE_LAST_CHECK_MS] = nowMs
+        }
+    }
+
+    suspend fun snoozeUpdateVersion(versionKey: String, untilMs: Long) {
+        context.dataStore.edit { preferences ->
+            preferences[UPDATE_SNOOZED_VERSION] = versionKey
+            preferences[UPDATE_SNOOZED_UNTIL_MS] = untilMs
+        }
+    }
+
+    suspend fun clearUpdateSnooze() {
+        context.dataStore.edit { preferences ->
+            preferences.remove(UPDATE_SNOOZED_VERSION)
+            preferences.remove(UPDATE_SNOOZED_UNTIL_MS)
+        }
+    }
+
+    suspend fun saveGitHubReleaseCache(etag: String, tagName: String, publishedAtMs: Long) {
+        context.dataStore.edit { preferences ->
+            if (etag.isNotBlank()) {
+                preferences[UPDATE_GITHUB_ETAG] = etag
+            }
+            preferences[UPDATE_CACHED_LATEST_TAG] = tagName
+            preferences[UPDATE_CACHED_PUBLISHED_MS] = publishedAtMs
         }
     }
 
