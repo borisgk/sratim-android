@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,7 @@ class ConfigManager(private val context: Context) {
     companion object {
         private val SERVERS_JSON = stringPreferencesKey("servers_json")
         private val ACTIVE_SERVER_ID = stringPreferencesKey("active_server_id")
+        private val AUTO_PLAY_NEXT_EPISODE = booleanPreferencesKey("auto_play_next_episode")
 
         // Legacy single-server keys (migrated seamlessly in-place)
         private val SERVER_URL = stringPreferencesKey("server_url")
@@ -51,6 +53,16 @@ class ConfigManager(private val context: Context) {
     val configFlow: Flow<Config> = multiServerStateFlow
         .map { state -> state.activeConfig }
         .distinctUntilChanged()
+
+    val autoPlayNextFlow: Flow<Boolean> = context.dataStore.data
+        .map { preferences -> preferences[AUTO_PLAY_NEXT_EPISODE] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setAutoPlayNext(enabled: Boolean) {
+        context.dataStore.edit { preferences ->
+            preferences[AUTO_PLAY_NEXT_EPISODE] = enabled
+        }
+    }
 
     private fun scheduleEncryptionMigrationIfNeeded(preferences: Preferences, state: MultiServerState) {
         if (state.servers.isEmpty()) return

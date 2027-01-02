@@ -4,6 +4,8 @@ import com.rus9n.sratim.core.network.Episode
 import com.rus9n.sratim.core.network.Library
 import com.rus9n.sratim.core.network.MovieDetail
 import com.rus9n.sratim.core.network.ShowDetail
+import com.rus9n.sratim.core.playback.WatchState
+import com.rus9n.sratim.core.playback.WatchStateUtils
 import com.rus9n.sratim.core.viewmodel.AudioTrackInfo
 import com.rus9n.sratim.core.viewmodel.LibraryItemUiModel
 import com.rus9n.sratim.core.viewmodel.MovieDetailUiModel
@@ -67,6 +69,13 @@ object SratimDataCache {
 
     private val movieResumePositionsSec = ConcurrentHashMap<Int, Double>()
     private val episodeResumePositionsSec = ConcurrentHashMap<Int, Double>()
+    private val movieDurationsSec = ConcurrentHashMap<Int, Double>()
+    private val episodeDurationsSec = ConcurrentHashMap<Int, Double>()
+
+    private val lastWatchedSeasonByShow = ConcurrentHashMap<Int, Int>()
+    private val lastWatchedEpisodeByShow = ConcurrentHashMap<Int, Int>()
+    private val dirtyShowIds = ConcurrentHashMap.newKeySet<Int>()
+    private val dirtyMovieIds = ConcurrentHashMap.newKeySet<Int>()
 
     private val moviePlayTokens = ConcurrentHashMap<Int, CachedPlayToken>()
     private val episodePlayTokens = ConcurrentHashMap<Int, CachedPlayToken>()
@@ -98,6 +107,12 @@ object SratimDataCache {
         episodeAudioTracks.clear()
         movieResumePositionsSec.clear()
         episodeResumePositionsSec.clear()
+        movieDurationsSec.clear()
+        episodeDurationsSec.clear()
+        lastWatchedSeasonByShow.clear()
+        lastWatchedEpisodeByShow.clear()
+        dirtyShowIds.clear()
+        dirtyMovieIds.clear()
         moviePlayTokens.clear()
         episodePlayTokens.clear()
     }
@@ -138,8 +153,12 @@ object SratimDataCache {
         rawMovieDetails[movieId] = Timestamped(raw)
         movieUiModels[movieId] = uiModel
         val pos = raw.resumePosition ?: raw.position
-        if (pos != null && pos > 0.0) {
+        if (pos != null && pos >= 0.0) {
             movieResumePositionsSec[movieId] = pos
+        }
+        val dur = effectiveMovieDurationSec(raw)
+        if (dur > 0.0) {
+            movieDurationsSec[movieId] = dur
         }
     }
 
@@ -150,8 +169,12 @@ object SratimDataCache {
     fun putRawMovieDetail(movieId: Int, raw: MovieDetail) {
         rawMovieDetails[movieId] = Timestamped(raw)
         val pos = raw.resumePosition ?: raw.position
-        if (pos != null && pos > 0.0) {
+        if (pos != null && pos >= 0.0) {
             movieResumePositionsSec[movieId] = pos
+        }
+        val dur = effectiveMovieDurationSec(raw)
+        if (dur > 0.0) {
+            movieDurationsSec[movieId] = dur
         }
     }
 
@@ -162,8 +185,12 @@ object SratimDataCache {
         showUiModels[showId] = uiModel
         raw.episodes?.forEach { ep ->
             val pos = ep.resumePosition ?: ep.position
-            if (pos != null && pos > 0.0) {
+            if (pos != null && pos >= 0.0) {
                 episodeResumePositionsSec[ep.id] = pos
+            }
+            val dur = effectiveEpisodeDurationSec(ep)
+            if (dur > 0.0) {
+                episodeDurationsSec[ep.id] = dur
             }
         }
     }
@@ -172,12 +199,20 @@ object SratimDataCache {
         return rawShowDetails[showId]?.takeIf { it.isFresh() }?.value
     }
 
+    fun getAnyRawShowDetail(showId: Int): ShowDetail? {
+        return rawShowDetails[showId]?.value
+    }
+
     fun putRawShowDetail(showId: Int, raw: ShowDetail) {
         rawShowDetails[showId] = Timestamped(raw)
         raw.episodes?.forEach { ep ->
             val pos = ep.resumePosition ?: ep.position
-            if (pos != null && pos > 0.0) {
+            if (pos != null && pos >= 0.0) {
                 episodeResumePositionsSec[ep.id] = pos
+            }
+            val dur = effectiveEpisodeDurationSec(ep)
+            if (dur > 0.0) {
+                episodeDurationsSec[ep.id] = dur
             }
         }
     }
@@ -189,8 +224,12 @@ object SratimDataCache {
     fun putRawEpisodeDetail(episodeId: Int, raw: Episode) {
         rawEpisodeDetails[episodeId] = Timestamped(raw)
         val pos = raw.resumePosition ?: raw.position
-        if (pos != null && pos > 0.0) {
+        if (pos != null && pos >= 0.0) {
             episodeResumePositionsSec[episodeId] = pos
+        }
+        val dur = effectiveEpisodeDurationSec(raw)
+        if (dur > 0.0) {
+            episodeDurationsSec[episodeId] = dur
         }
     }
 
@@ -209,6 +248,45 @@ object SratimDataCache {
     fun getMovieResumePositionSec(movieId: Int): Double? = movieResumePositionsSec[movieId]
 
     fun getEpisodeResumePositionSec(episodeId: Int): Double? = episodeResumePositionsSec[episodeId]
+
+    fun getMovieDurationSec(movieId: Int): Double? = movieDurationsSec[movieId]
+
+    fun getEpisodeDurationSec(episodeId: Int): Double? = episodeDurationsSec[episodeId]
+
+    fun recordLastWatchedEpisode(showId: Int, season: Int, episodeId: Int) {
+        if (showId <= 0) return
+        if (season >= 0) {
+            lastWatchedSeasonByShow[showId] = season
+        }
+        if (episodeId > 0) {
+            lastWatchedEpisodeByShow[showId] = episodeId
+        }
+        dirtyShowIds.add(showId)
+    }
+
+    fun getLastWatchedSeason(showId: Int): Int? = lastWatchedSeasonByShow[showId]
+
+    fun getLastWatchedEpisode(showId: Int): Int? = lastWatchedEpisodeByShow[showId]
+
+    fun consumeShowDirty(showId: Int): Boolean = dirtyShowIds.remove(showId)
+
+    fun consumeMovieDirty(movieId: Int): Boolean = dirtyMovieIds.remove(movieId)
+
+    private fun effectiveMovieDurationSec(movie: MovieDetail): Double {
+        return when {
+            movie.durationSec != null && movie.durationSec > 0.0 -> movie.durationSec
+            (movie.runtime ?: movie.duration ?: 0) > 0 -> (movie.runtime ?: movie.duration ?: 0) * 60.0
+            else -> 0.0
+        }
+    }
+
+    private fun effectiveEpisodeDurationSec(ep: Episode): Double {
+        return when {
+            ep.durationSec != null && ep.durationSec > 0.0 -> ep.durationSec
+            (ep.runtime ?: ep.duration ?: 0) > 0 -> (ep.runtime ?: ep.duration ?: 0) * 60.0
+            else -> 0.0
+        }
+    }
 
     fun putMoviePlayToken(movieId: Int, token: String?, expiresInSeconds: Long?) {
         val clean = token?.trim()
@@ -255,19 +333,71 @@ object SratimDataCache {
     fun recordWatchProgress(
         movieId: Int = -1,
         episodeId: Int = -1,
+        showId: Int = -1,
         positionSec: Double,
         durationSec: Double
     ) {
         if (movieId != -1) {
             movieResumePositionsSec[movieId] = positionSec
+            if (durationSec > 0.0) {
+                movieDurationsSec[movieId] = durationSec
+            }
             rawMovieDetails[movieId]?.let { entry ->
+                val effectiveDur = if (durationSec > 0.0) durationSec else (entry.value.durationSec ?: 0.0)
                 rawMovieDetails[movieId] = Timestamped(
-                    entry.value.copy(resumePosition = positionSec, position = positionSec),
+                    entry.value.copy(
+                        resumePosition = positionSec,
+                        position = positionSec,
+                        durationSec = if (effectiveDur > 0.0) effectiveDur else entry.value.durationSec
+                    ),
                     entry.updatedAtMs
                 )
             }
+            dirtyMovieIds.add(movieId)
         } else if (episodeId != -1) {
             episodeResumePositionsSec[episodeId] = positionSec
+            if (durationSec > 0.0) {
+                episodeDurationsSec[episodeId] = durationSec
+            }
+            val effectiveDur = if (durationSec > 0.0) durationSec else (episodeDurationsSec[episodeId] ?: 0.0)
+            val pct = WatchStateUtils.computeProgressPercent(positionSec, effectiveDur).toDouble()
+            val watched = WatchStateUtils.classifyWatchState(positionSec, effectiveDur) == WatchState.WATCHED
+
+            rawEpisodeDetails[episodeId]?.let { entry ->
+                rawEpisodeDetails[episodeId] = Timestamped(
+                    entry.value.copy(
+                        resumePosition = positionSec,
+                        position = positionSec,
+                        durationSec = if (effectiveDur > 0.0) effectiveDur else entry.value.durationSec,
+                        progressPercent = pct,
+                        watched = watched
+                    ),
+                    entry.updatedAtMs
+                )
+            }
+
+            if (showId > 0) {
+                rawShowDetails[showId]?.let { entry ->
+                    val updatedEpisodes = entry.value.episodes?.map { ep ->
+                        if (ep.id == episodeId) {
+                            ep.copy(
+                                resumePosition = positionSec,
+                                position = positionSec,
+                                durationSec = if (effectiveDur > 0.0) effectiveDur else ep.durationSec,
+                                progressPercent = pct,
+                                watched = watched
+                            )
+                        } else {
+                            ep
+                        }
+                    }
+                    rawShowDetails[showId] = Timestamped(
+                        entry.value.copy(episodes = updatedEpisodes),
+                        entry.updatedAtMs
+                    )
+                }
+                dirtyShowIds.add(showId)
+            }
         }
 
         // Update in-memory recentlyWatched progress immediately and mark dirty for silent refresh

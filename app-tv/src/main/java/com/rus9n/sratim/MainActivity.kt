@@ -279,10 +279,20 @@ fun AppNavigation(
             val vm: ShowDetailViewModel = viewModel(key = "show_${activeKey}_$showId") {
                 ShowDetailViewModel(context.applicationContext as Application, configManager, showId)
             }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, vm) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        vm.refreshOnResume()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             ShowDetailScreen(
                 viewModel = vm,
-                onEpisodeClick = { episodeId ->
-                    navController.navigate("playback/show/$showId/episode/$episodeId")
+                onEpisodeClick = { episodeId, startFromBeginning ->
+                    navController.navigate("playback/show/$showId/episode/$episodeId?startFromBeginning=$startFromBeginning")
                 }
             )
         }
@@ -295,44 +305,68 @@ fun AppNavigation(
             val vm: MovieDetailViewModel = viewModel(key = "movie_${activeKey}_$movieId") {
                 MovieDetailViewModel(context.applicationContext as Application, configManager, movieId)
             }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner, vm) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        vm.refreshOnResume()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             MovieDetailScreen(
                 viewModel = vm,
-                onPlayClick = { id ->
-                    navController.navigate("playback/movie/$id")
+                onPlayClick = { id, startFromBeginning ->
+                    navController.navigate("playback/movie/$id?startFromBeginning=$startFromBeginning")
                 }
             )
         }
         composable(
-            route = "playback/movie/{movieId}",
-            arguments = listOf(navArgument("movieId") { type = NavType.IntType })
+            route = "playback/movie/{movieId}?startFromBeginning={startFromBeginning}",
+            arguments = listOf(
+                navArgument("movieId") { type = NavType.IntType },
+                navArgument("startFromBeginning") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
+            )
         ) { backStackEntry ->
             val movieId = backStackEntry.arguments?.getInt("movieId") ?: 0
+            val startFromBeginning = backStackEntry.arguments?.getBoolean("startFromBeginning") ?: false
             val activeKey = resolvedConfig.id
-            val vm: PlaybackViewModel = viewModel(key = "playback_movie_${activeKey}_$movieId") {
+            val vm: PlaybackViewModel = viewModel(key = "playback_movie_${activeKey}_${movieId}_$startFromBeginning") {
                 PlaybackViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,
-                    movieId = movieId
+                    movieId = movieId,
+                    initialStartFromBeginning = startFromBeginning
                 )
             }
             PlaybackScreen(viewModel = vm)
         }
         composable(
-            route = "playback/show/{showId}/episode/{episodeId}",
+            route = "playback/show/{showId}/episode/{episodeId}?startFromBeginning={startFromBeginning}",
             arguments = listOf(
                 navArgument("showId") { type = NavType.IntType },
-                navArgument("episodeId") { type = NavType.IntType }
+                navArgument("episodeId") { type = NavType.IntType },
+                navArgument("startFromBeginning") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                }
             )
         ) { backStackEntry ->
             val showId = backStackEntry.arguments?.getInt("showId") ?: 0
             val episodeId = backStackEntry.arguments?.getInt("episodeId") ?: 0
+            val startFromBeginning = backStackEntry.arguments?.getBoolean("startFromBeginning") ?: false
             val activeKey = resolvedConfig.id
-            val vm: PlaybackViewModel = viewModel(key = "playback_episode_${activeKey}_$episodeId") {
+            val vm: PlaybackViewModel = viewModel(key = "playback_episode_${activeKey}_${episodeId}_$startFromBeginning") {
                 PlaybackViewModel(
                     application = context.applicationContext as Application,
                     configManager = configManager,
                     showId = showId,
-                    episodeId = episodeId
+                    episodeId = episodeId,
+                    initialStartFromBeginning = startFromBeginning
                 )
             }
             PlaybackScreen(viewModel = vm)

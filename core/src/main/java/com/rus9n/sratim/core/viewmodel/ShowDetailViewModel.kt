@@ -8,6 +8,8 @@ import com.rus9n.sratim.core.data.SratimDataCache
 import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
 import com.rus9n.sratim.core.network.ReauthResult
+import com.rus9n.sratim.core.playback.WatchState
+import com.rus9n.sratim.core.playback.WatchStateUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +22,8 @@ import kotlinx.coroutines.withContext
 data class ShowDetailUiState(
     val isLoading: Boolean = false,
     val show: ShowDetailUiModel? = null,
+    val selectedSeason: Int? = null,
+    val scrollToEpisodeId: Int? = null,
     val error: String? = null
 )
 
@@ -38,7 +42,12 @@ data class EpisodeUiModel(
     val episode: Int,
     val title: String,
     val overview: String,
-    val stillUrl: String
+    val stillUrl: String,
+    val resumePositionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val progressPercent: Float = 0f,
+    val watchState: WatchState = WatchState.UNWATCHED,
+    val resumeLabel: String? = null
 )
 
 class ShowDetailViewModel(
@@ -47,16 +56,109 @@ class ShowDetailViewModel(
     private val showId: Int
 ) : AndroidViewModel(application) {
 
-    private val _uiState = MutableStateFlow(
-        ShowDetailUiState(show = SratimDataCache.getShowUiModel(showId))
-    )
+    private val _uiState = MutableStateFlow(initialUiState())
     val uiState: StateFlow<ShowDetailUiState> = _uiState.asStateFlow()
 
     init {
         fetchShowDetails()
     }
 
-    fun fetchShowDetails() {
+    private fun initialUiState(): ShowDetailUiState {
+        val cachedShow = SratimDataCache.getShowUiModel(showId)?.let { applyCachedEpisodeProgress(it) }
+        val lastSeason = SratimDataCache.getLastWatchedSeason(showId)
+        val initialSeason = cachedShow?.let { resolveSeason(it.seasons, null, lastSeason) }
+        return ShowDetailUiState(
+            show = cachedShow,
+            selectedSeason = initialSeason
+        )
+    }
+
+    private fun resolveSeason(
+        seasons: Map<Int, List<EpisodeUiModel>>,
+        currentSelected: Int?,
+        preferredSeason: Int?
+    ): Int? {
+        if (seasons.isEmpty()) return null
+        if (preferredSeason != null && preferredSeason in seasons) return preferredSeason
+        if (currentSelected != null && currentSelected in seasons) return currentSelected
+        return seasons.keys.firstOrNull { it > 0 } ?: seasons.keys.firstOrNull()
+    }
+
+    fun selectSeason(season: Int) {
+        _uiState.update { state ->
+            if (state.selectedSeason == season) state
+            else state.copy(selectedSeason = season, scrollToEpisodeId = null)
+        }
+    }
+
+    fun consumeScrollToEpisode() {
+        _uiState.update { state ->
+            if (state.scrollToEpisodeId == null) state
+            else state.copy(scrollToEpisodeId = null)
+        }
+    }
+
+    /**
+     * Called when returning from episode playback (`ON_RESUME`). Immediately syncs the active season
+     * (including cross-season Up Next advances), updates episode progress bars & Watched badges from
+     * in-memory cache, and triggers a silent server refresh if playback occurred.
+     */
+    fun refreshOnResume() {
+        val isDirty = SratimDataCache.consumeShowDirty(showId)
+        val lastSeason = SratimDataCache.getLastWatchedSeason(showId)
+        val lastEpisodeId = SratimDataCache.getLastWatchedEpisode(showId)
+
+        if (isDirty) {
+            _uiState.update { state ->
+                val updatedShow = state.show?.let { applyCachedEpisodeProgress(it) }
+                val nextSeason = updatedShow?.let {
+                    resolveSeason(it.seasons, state.selectedSeason, lastSeason)
+                } ?: state.selectedSeason
+                state.copy(
+                    show = updatedShow,
+                    selectedSeason = nextSeason,
+                    scrollToEpisodeId = lastEpisodeId
+                )
+            }
+            fetchShowDetails(preferLastWatchedSeason = true)
+        }
+    }
+
+    private fun applyCachedEpisodeProgress(show: ShowDetailUiModel): ShowDetailUiModel {
+        val updatedSeasons = LinkedHashMap<Int, List<EpisodeUiModel>>(show.seasons.size)
+        for ((season, episodes) in show.seasons) {
+            updatedSeasons[season] = episodes.map { ep ->
+                val cachedPos = SratimDataCache.getEpisodeResumePositionSec(ep.id)
+                val cachedDur = SratimDataCache.getEpisodeDurationSec(ep.id)
+                if (cachedPos == null && cachedDur == null) {
+                    ep
+                } else {
+                    val pos = cachedPos ?: ep.resumePositionSec
+                    val dur = cachedDur?.takeIf { it > 0.0 } ?: ep.durationSec
+                    val state = WatchStateUtils.classifyWatchState(pos, dur)
+                    val pct = if (dur > 0.0) {
+                        WatchStateUtils.computeProgressPercent(pos, dur)
+                    } else {
+                        ep.progressPercent
+                    }
+                    ep.copy(
+                        resumePositionSec = pos,
+                        durationSec = dur,
+                        progressPercent = pct,
+                        watchState = state,
+                        resumeLabel = if (state == WatchState.IN_PROGRESS) {
+                            WatchStateUtils.formatTimestamp(pos)
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+        return show.copy(seasons = updatedSeasons)
+    }
+
+    fun fetchShowDetails(preferLastWatchedSeason: Boolean = false) {
         viewModelScope.launch {
             val hasCachedShow = _uiState.value.show != null
             _uiState.update { it.copy(isLoading = !hasCachedShow, error = null) }
@@ -141,13 +243,39 @@ class ShowDetailViewModel(
                                     else -> ""
                                 }
 
+                                val pos = ep.resumePosition ?: ep.position ?: 0.0
+                                val dur = when {
+                                    ep.durationSec != null && ep.durationSec > 0.0 -> ep.durationSec
+                                    (ep.runtime ?: ep.duration ?: 0) > 0 -> (ep.runtime ?: ep.duration ?: 0) * 60.0
+                                    else -> SratimDataCache.getEpisodeDurationSec(ep.id) ?: 0.0
+                                }
+                                val watchState = when {
+                                    ep.watched == true -> WatchState.WATCHED
+                                    else -> WatchStateUtils.classifyWatchState(pos, dur)
+                                }
+                                val progressPct = when {
+                                    dur > 0.0 -> WatchStateUtils.computeProgressPercent(pos, dur)
+                                    ep.progressPercent != null -> ep.progressPercent.toFloat().coerceIn(0f, 100f)
+                                    else -> 0f
+                                }
+                                val resumeLabel = if (watchState == WatchState.IN_PROGRESS) {
+                                    WatchStateUtils.formatTimestamp(pos)
+                                } else {
+                                    null
+                                }
+
                                 EpisodeUiModel(
                                     id = ep.id,
                                     season = ep.season,
                                     episode = ep.episode,
                                     title = ep.title,
                                     overview = ep.overview,
-                                    stillUrl = stillUrl
+                                    stillUrl = stillUrl,
+                                    resumePositionSec = pos,
+                                    durationSec = dur,
+                                    progressPercent = progressPct,
+                                    watchState = watchState,
+                                    resumeLabel = resumeLabel
                                 )
                             }
                             .groupBy { it.season }
@@ -167,7 +295,25 @@ class ShowDetailViewModel(
                     }
 
                     SratimDataCache.putShowDetail(showId, show, uiModel)
-                    _uiState.update { it.copy(isLoading = false, show = uiModel, error = null) }
+                    val lastSeason = SratimDataCache.getLastWatchedSeason(showId)
+                    _uiState.update { current ->
+                        val preferred = if (preferLastWatchedSeason || current.selectedSeason == null) {
+                            lastSeason
+                        } else {
+                            null
+                        }
+                        val nextSeason = resolveSeason(
+                            seasons = uiModel.seasons,
+                            currentSelected = current.selectedSeason,
+                            preferredSeason = preferred
+                        )
+                        current.copy(
+                            isLoading = false,
+                            show = uiModel,
+                            selectedSeason = nextSeason,
+                            error = null
+                        )
+                    }
                 } else if (!hasCachedShow) {
                     _uiState.update { it.copy(isLoading = false, error = body?.error ?: "Error ${response.code()}") }
                 } else {

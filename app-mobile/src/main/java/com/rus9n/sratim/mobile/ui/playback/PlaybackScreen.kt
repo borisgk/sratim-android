@@ -25,12 +25,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,9 +58,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import com.rus9n.sratim.core.playback.RobustSeekableFmp4Extractor
+import com.rus9n.sratim.core.playback.WatchStateUtils
 import com.rus9n.sratim.core.viewmodel.AudioTrackInfo
+import com.rus9n.sratim.core.viewmodel.NextEpisodeUiModel
 import com.rus9n.sratim.core.viewmodel.PlaybackViewModel
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 
 fun Context.findActivity(): Activity? = when (this) {
@@ -186,7 +194,51 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
             }
     }
 
-    // Load initial stream, switch audio track, or reload with refreshed play_token without tearing down ExoPlayer
+    // Guards against duplicate stop reporting when advancing in-place to the next episode
+    val advancedFlag = remember(exoPlayer) { AtomicBoolean(false) }
+
+    var playbackReachedReady by remember(exoPlayer, uiState.streamReloadNonce) { mutableStateOf(false) }
+    var isNearEnd by remember(exoPlayer, uiState.streamReloadNonce) { mutableStateOf(false) }
+    var hasEnded by remember(exoPlayer, uiState.streamReloadNonce) { mutableStateOf(false) }
+    var countdownSeconds by remember(exoPlayer, uiState.streamReloadNonce) { mutableIntStateOf(0) }
+
+    fun triggerAdvanceToNext() {
+        val player = exoPlayer ?: return
+        if (uiState.nextEpisode == null) return
+        if (!advancedFlag.compareAndSet(false, true)) return
+        val pos = player.currentPosition
+        val dur = player.duration
+        player.pause()
+        showAudioDialog = false
+        viewModel.advanceToNextEpisode(pos, dur)
+    }
+
+    // Keep landscape, awake, and immersive across in-place episode switches
+    DisposableEffect(Unit) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        if (window != null) {
+            val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
+
+        onDispose {
+            activity?.requestedOrientation = originalOrientation
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (window != null) {
+                val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Load initial stream, switch audio track, restart from 0, or reload with refreshed play_token
     LaunchedEffect(exoPlayer, uiState.videoUrl, uiState.streamReloadNonce) {
         val player = exoPlayer ?: return@LaunchedEffect
         val url = uiState.videoUrl ?: return@LaunchedEffect
@@ -205,12 +257,63 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
         player.prepare()
     }
 
+    // Issue #14: Auto-hide the Resume toast 8s after playback reaches READY
+    LaunchedEffect(uiState.showResumeToast, playbackReachedReady) {
+        if (uiState.showResumeToast && playbackReachedReady) {
+            delay(WatchStateUtils.RESUME_TOAST_DURATION_MS)
+            viewModel.dismissResumeToast()
+        }
+    }
+
+    // Issue #16: Poll near-end threshold (<= 30s remaining or >= 95%) for Up Next preview
+    LaunchedEffect(exoPlayer, uiState.nextEpisode, uiState.durationUs, uiState.streamReloadNonce) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (uiState.nextEpisode == null) {
+            isNearEnd = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            if (advancedFlag.get()) break
+            val durationMs = player.duration.takeIf { it > 0 }
+                ?: (uiState.durationUs / 1_000L)
+            val posMs = player.currentPosition.coerceAtLeast(0L)
+            if (durationMs > 30_000L) {
+                val remainingSec = (durationMs - posMs).coerceAtLeast(0L) / 1_000.0
+                val ratio = posMs.toDouble() / durationMs.toDouble()
+                val near = remainingSec <= WatchStateUtils.UP_NEXT_PREVIEW_REMAINING_SECS ||
+                    ratio >= WatchStateUtils.UP_NEXT_PREVIEW_RATIO
+                isNearEnd = near
+                if (!near && hasEnded && player.playbackState != Player.STATE_ENDED) {
+                    hasEnded = false
+                }
+            } else {
+                isNearEnd = false
+            }
+            delay(1_000L)
+        }
+    }
+
+    // Issue #16: Post-end 10-second auto-play countdown
+    LaunchedEffect(hasEnded, uiState.nextEpisode, uiState.upNextDismissed, uiState.autoPlayNextEnabled) {
+        if (hasEnded && uiState.nextEpisode != null && !uiState.upNextDismissed && uiState.autoPlayNextEnabled) {
+            for (sec in WatchStateUtils.UP_NEXT_COUNTDOWN_SECS downTo 1) {
+                countdownSeconds = sec
+                delay(1_000L)
+            }
+            countdownSeconds = 0
+            triggerAdvanceToNext()
+        } else {
+            countdownSeconds = 0
+        }
+    }
+
     // Report playback progress periodically while playing (every 10s, matching desktop player.js)
     LaunchedEffect(exoPlayer) {
         val player = exoPlayer ?: return@LaunchedEffect
         var lastReportedSec = -1L
         while (true) {
             delay(5_000)
+            if (advancedFlag.get()) break
             if (player.isPlaying) {
                 val currentSec = player.currentPosition / 1000L
                 if (lastReportedSec == -1L || kotlin.math.abs(currentSec - lastReportedSec) >= 10) {
@@ -222,31 +325,23 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
     }
 
     DisposableEffect(exoPlayer) {
-        val activity = context.findActivity()
-        val window = activity?.window
-        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-
-        if (window != null) {
-            val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-            insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController.hide(WindowInsetsCompat.Type.systemBars())
-        }
-
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (advancedFlag.get()) return
                 if (playbackState == Player.STATE_READY) {
+                    playbackReachedReady = true
+                    hasEnded = false
                     viewModel.onPlaybackReady()
                 } else if (playbackState == Player.STATE_ENDED) {
                     exoPlayer?.let { player ->
                         viewModel.reportWatchProgress(player.currentPosition, player.duration, "stop")
                     }
+                    hasEnded = true
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (advancedFlag.get()) return
                 exoPlayer?.let { player ->
                     if (isPlaying) {
                         viewModel.reportWatchProgress(player.currentPosition, player.duration, "start")
@@ -261,7 +356,9 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                if (advancedFlag.get()) return
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    viewModel.dismissResumeToast()
                     exoPlayer?.let { player ->
                         viewModel.reportWatchProgress(newPosition.positionMs, player.duration, "seek")
                     }
@@ -272,16 +369,12 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
 
         onDispose {
             exoPlayer?.let { player ->
-                viewModel.reportWatchProgress(player.currentPosition, player.duration, "stop")
+                if (!advancedFlag.get()) {
+                    viewModel.reportWatchProgress(player.currentPosition, player.duration, "stop")
+                }
                 player.removeListener(listener)
+                player.release()
             }
-            activity?.requestedOrientation = originalOrientation
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (window != null) {
-                val insetsController = WindowInsetsControllerCompat(window, window.decorView)
-                insetsController.show(WindowInsetsCompat.Type.systemBars())
-            }
-            exoPlayer?.release()
         }
     }
 
@@ -293,6 +386,22 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
         uiState.audioTracks.find { it.id == uiState.selectedAudioTrackId }
             ?: uiState.audioTracks.firstOrNull()
     }
+
+    val showResumeToast = uiState.showResumeToast &&
+        !uiState.resumedFromLabel.isNullOrBlank() &&
+        !showAudioDialog &&
+        !uiState.isLoading
+
+    val showUpNextCard = uiState.nextEpisode != null &&
+        !uiState.upNextDismissed &&
+        !showAudioDialog &&
+        !uiState.isLoading &&
+        (isNearEnd || hasEnded)
+
+    val showTopBar = isControllerVisible &&
+        !showAudioDialog &&
+        !uiState.isLoading &&
+        (uiState.audioTracks.isNotEmpty() || uiState.nextEpisode != null)
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (uiState.isLoading) {
@@ -324,8 +433,30 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                 modifier = Modifier.fillMaxSize()
             )
 
+            // Issue #14: Top-Left Auto-Hiding Resume Toast ("Resumed at M:SS · Start over")
             AnimatedVisibility(
-                visible = isControllerVisible && !showAudioDialog && uiState.audioTracks.isNotEmpty(),
+                visible = showResumeToast,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .displayCutoutPadding()
+                    .padding(top = 16.dp, start = 20.dp)
+            ) {
+                MobileResumeToast(
+                    resumedFromLabel = uiState.resumedFromLabel ?: "",
+                    onStartOver = {
+                        viewModel.restartFromBeginning(exoPlayer.duration)
+                    },
+                    onDismiss = {
+                        viewModel.dismissResumeToast()
+                    }
+                )
+            }
+
+            // Top-Right Bar: Next Episode Pill + Audio Track Pill
+            AnimatedVisibility(
+                visible = showTopBar,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
@@ -333,14 +464,52 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                     .displayCutoutPadding()
                     .padding(top = 16.dp, end = 20.dp)
             ) {
-                MobileAudioTrackPill(
-                    activeTrack = activeTrack,
-                    totalTracks = uiState.audioTracks.size,
-                    onClick = {
-                        playerViewRef?.hideController()
-                        showAudioDialog = true
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    uiState.nextEpisode?.let { nextEp ->
+                        MobileNextEpisodePill(
+                            nextEpisode = nextEp,
+                            onClick = { triggerAdvanceToNext() }
+                        )
                     }
-                )
+                    if (uiState.audioTracks.isNotEmpty()) {
+                        MobileAudioTrackPill(
+                            activeTrack = activeTrack,
+                            totalTracks = uiState.audioTracks.size,
+                            onClick = {
+                                playerViewRef?.hideController()
+                                showAudioDialog = true
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Issue #16: Bottom-Right Up Next Overlay Card
+            AnimatedVisibility(
+                visible = showUpNextCard,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .displayCutoutPadding()
+                    .padding(
+                        end = 20.dp,
+                        bottom = if (isControllerVisible && !hasEnded) 88.dp else 20.dp
+                    )
+            ) {
+                uiState.nextEpisode?.let { nextEp ->
+                    MobileUpNextCard(
+                        nextEpisode = nextEp,
+                        countdownSeconds = countdownSeconds,
+                        autoPlayEnabled = uiState.autoPlayNextEnabled,
+                        onPlayNow = { triggerAdvanceToNext() },
+                        onCancel = { viewModel.dismissUpNext() },
+                        onToggleAutoPlay = { viewModel.toggleAutoPlayNext() }
+                    )
+                }
             }
 
             if (showAudioDialog && uiState.audioTracks.isNotEmpty()) {
@@ -353,6 +522,246 @@ fun PlaybackScreen(viewModel: PlaybackViewModel) {
                         viewModel.selectAudioTrack(track.id, currentPos)
                     },
                     onDismiss = { showAudioDialog = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileResumeToast(
+    resumedFromLabel: String,
+    onStartOver: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xE616181E))
+            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)), RoundedCornerShape(50))
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+    ) {
+        Text(
+            text = "Resumed at $resumedFromLabel",
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.16f))
+                .clickable(onClick = onStartOver)
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Replay,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "Start over",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.size(26.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = "Dismiss",
+                tint = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MobileNextEpisodePill(
+    nextEpisode: NextEpisodeUiModel,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xD916181E))
+            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.SkipNext,
+            contentDescription = "Next Episode",
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Next: ${nextEpisode.episodeCode}",
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MobileUpNextCard(
+    nextEpisode: NextEpisodeUiModel,
+    countdownSeconds: Int,
+    autoPlayEnabled: Boolean,
+    onPlayNow: () -> Unit,
+    onCancel: () -> Unit,
+    onToggleAutoPlay: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .widthIn(min = 280.dp, max = 340.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xEB14161C))
+            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)), RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .width(96.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF252832))
+            ) {
+                if (nextEpisode.stillUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = nextEpisode.stillUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.6f),
+                        modifier = Modifier.align(Alignment.Center).size(24.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (countdownSeconds > 0) {
+                        "Up Next · Playing in ${countdownSeconds}s"
+                    } else {
+                        "Up Next"
+                    },
+                    color = if (countdownSeconds > 0) Color(0xFFFF8A80) else Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${nextEpisode.episodeCode} · ${nextEpisode.title}",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (countdownSeconds > 0) {
+            Spacer(modifier = Modifier.height(8.dp))
+            val fraction = ((WatchStateUtils.UP_NEXT_COUNTDOWN_SECS - countdownSeconds + 1).toFloat() /
+                WatchStateUtils.UP_NEXT_COUNTDOWN_SECS.toFloat()).coerceIn(0.05f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.18f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction)
+                        .background(Color(0xFFE50914))
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFE50914))
+                    .clickable(onClick = onPlayNow)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "Play Now",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .clickable(onClick = onCancel)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = "Cancel",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleAutoPlay)
+                    .padding(horizontal = 8.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = if (autoPlayEnabled) "Auto: On" else "Auto: Off",
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }

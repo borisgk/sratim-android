@@ -8,6 +8,8 @@ import com.rus9n.sratim.core.data.SratimDataCache
 import com.rus9n.sratim.core.network.AuthSessionHelper
 import com.rus9n.sratim.core.network.NetworkClient
 import com.rus9n.sratim.core.network.ReauthResult
+import com.rus9n.sratim.core.playback.WatchState
+import com.rus9n.sratim.core.playback.WatchStateUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +31,12 @@ data class MovieDetailUiModel(
     val overview: String,
     val releaseDate: String,
     val posterUrl: String,
-    val backdropUrl: String
+    val backdropUrl: String,
+    val resumePositionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val progressPercent: Float = 0f,
+    val watchState: WatchState = WatchState.UNWATCHED,
+    val resumeLabel: String? = null
 )
 
 class MovieDetailViewModel(
@@ -39,12 +46,42 @@ class MovieDetailViewModel(
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
-        MovieDetailUiState(movie = SratimDataCache.getMovieUiModel(movieId))
+        MovieDetailUiState(
+            movie = SratimDataCache.getMovieUiModel(movieId)?.let { applyCachedProgress(it) }
+        )
     )
     val uiState: StateFlow<MovieDetailUiState> = _uiState.asStateFlow()
 
     init {
         fetchMovieDetails()
+    }
+
+    fun refreshOnResume() {
+        val isDirty = SratimDataCache.consumeMovieDirty(movieId)
+        if (isDirty) {
+            _uiState.update { state ->
+                state.copy(movie = state.movie?.let { applyCachedProgress(it) })
+            }
+            fetchMovieDetails()
+        }
+    }
+
+    private fun applyCachedProgress(movie: MovieDetailUiModel): MovieDetailUiModel {
+        val cachedPos = SratimDataCache.getMovieResumePositionSec(movieId)
+        val cachedDur = SratimDataCache.getMovieDurationSec(movieId)
+        if (cachedPos == null && cachedDur == null) return movie
+
+        val pos = cachedPos ?: movie.resumePositionSec
+        val dur = cachedDur?.takeIf { it > 0.0 } ?: movie.durationSec
+        val state = WatchStateUtils.classifyWatchState(pos, dur)
+        val pct = if (dur > 0.0) WatchStateUtils.computeProgressPercent(pos, dur) else movie.progressPercent
+        return movie.copy(
+            resumePositionSec = pos,
+            durationSec = dur,
+            progressPercent = pct,
+            watchState = state,
+            resumeLabel = if (state == WatchState.IN_PROGRESS) WatchStateUtils.formatTimestamp(pos) else null
+        )
     }
 
     fun fetchMovieDetails() {
@@ -120,13 +157,32 @@ class MovieDetailViewModel(
                             "${serverBaseUrl}images/backdrops/w1280/${movie.backdropPath.removePrefix("/")}"
                         } else ""
 
+                        val pos = movie.resumePosition ?: movie.position ?: 0.0
+                        val dur = when {
+                            movie.durationSec != null && movie.durationSec > 0.0 -> movie.durationSec
+                            (movie.runtime ?: movie.duration ?: 0) > 0 -> (movie.runtime ?: movie.duration ?: 0) * 60.0
+                            else -> SratimDataCache.getMovieDurationSec(movieId) ?: 0.0
+                        }
+                        val watchState = WatchStateUtils.classifyWatchState(pos, dur)
+                        val progressPct = WatchStateUtils.computeProgressPercent(pos, dur)
+                        val resumeLabel = if (watchState == WatchState.IN_PROGRESS) {
+                            WatchStateUtils.formatTimestamp(pos)
+                        } else {
+                            null
+                        }
+
                         MovieDetailUiModel(
                             id = movie.id,
                             title = movie.title,
                             overview = movie.overview,
                             releaseDate = movie.releaseDate,
                             posterUrl = posterUrl,
-                            backdropUrl = backdropUrl
+                            backdropUrl = backdropUrl,
+                            resumePositionSec = pos,
+                            durationSec = dur,
+                            progressPercent = progressPct,
+                            watchState = watchState,
+                            resumeLabel = resumeLabel
                         )
                     }
 

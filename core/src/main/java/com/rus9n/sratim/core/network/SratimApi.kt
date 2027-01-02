@@ -164,7 +164,18 @@ data class Episode(
     @SerializedName("duration_sec") val durationSec: Double? = null,
     @SerializedName("resume_position") val resumePosition: Double? = null,
     @SerializedName("position") val position: Double? = null,
-    @SerializedName("audio_tracks") val audioTracks: List<AudioTrackDto>? = null
+    @SerializedName("progress_percent") val progressPercent: Double? = null,
+    @SerializedName("watched") val watched: Boolean? = null,
+    @SerializedName("audio_tracks") val audioTracks: List<AudioTrackDto>? = null,
+    @SerializedName("next_episode") val nextEpisode: NextEpisodeDto? = null
+)
+
+data class NextEpisodeDto(
+    @SerializedName("id") val id: Int = 0,
+    @SerializedName("season") val season: Int = 0,
+    @SerializedName("episode") val episode: Int = 0,
+    @SerializedName("title") val title: String = "",
+    @SerializedName("still_path") val stillPath: String? = null
 )
 
 data class AudioTrackDto(
