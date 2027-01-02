@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sratim (סרטים) — Pure Zig Self-Hosted Media Server &amp; Android / TV Client</title>
+  <meta name="description" content="Ultra-lightweight self-hosted media server written in pure Zig with zero runtime dependencies, paired with native Android and Android TV apps.">
+  <link rel="canonical" href="https://sratim.rus9n.com/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='260 260 560 560'%3E%3Ccircle cx='540' cy='540' r='245' fill='%230A1633' stroke='%230BEEF8' stroke-width='28'/%3E%3Ccircle cx='540' cy='540' r='106' fill='%230A1633' stroke='%230BEEF8' stroke-width='20'/%3E%3Cpath fill='%230BEEF8' d='M512 484C504 479 494 485 494 495V585C494 595 504 601 512 596L594 549C602 544 602 536 594 531Z'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050b18;
+      --bg-elevated: #0b152c;
+      --bg-card: #0d1a35;
+      --border: rgba(11, 238, 248, 0.16);
+      --border-strong: rgba(11, 238, 248, 0.38);
+      --fg: #eef4ff;
+      --muted: #9eb0cf;
+      --accent: #0beef8;
+      --accent-soft: rgba(11, 238, 248, 0.12);
+      --accent-deep: #1592a6;
+      --green: #4ade80;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background:
+        radial-gradient(900px 480px at 50% -120px, rgba(11, 238, 248, 0.14), transparent 70%),
+        var(--bg);
+      color: var(--fg);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(12px);
+      background: rgba(5, 11, 24, 0.82);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      min-height: 64px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      color: var(--fg);
+      font-weight: 700;
+      font-size: 1.15rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-he {
+      color: var(--muted);
+      font-weight: 500;
+      font-size: 0.95rem;
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1.25rem;
+      font-size: 0.95rem;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--fg);
+      text-decoration: none;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 4.5rem 0 3.25rem;
+      text-align: center;
+    }
+
+    .hero-logo {
+      width: 84px;
+      height: 84px;
+      margin: 0 auto 1.25rem;
+      display: block;
+      filter: drop-shadow(0 0 24px rgba(11, 238, 248, 0.28));
+    }
+
+    .eyebrow {
+      display: inline-block;
+      padding: 0.28rem 0.8rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--border-strong);
+      color: var(--accent);
+      font-size: 0.82rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+      margin-bottom: 1rem;
+    }
+
+    h1 {
+      margin: 0 auto 1rem;
+      max-width: 780px;
+      font-size: clamp(2.1rem, 5vw, 3.25rem);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+    }
+
+    .hero-sub {
+      margin: 0 auto 2rem;
+      max-width: 680px;
+      font-size: 1.12rem;
+      color: var(--muted);
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.85rem;
+      margin-bottom: 2.25rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      padding: 0.72rem 1.35rem;
+      border-radius: 10px;
+      font-weight: 600;
+      font-size: 0.96rem;
+      border: 1px solid var(--border-strong);
+      transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:hover {
+      text-decoration: none;
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #04101f;
+      border-color: var(--accent);
+    }
+
+    .btn-primary:hover {
+      background: #4ff4fc;
+    }
+
+    .btn-secondary {
+      background: var(--bg-elevated);
+      color: var(--fg);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--accent);
+      background: #102042;
+    }
+
+    .pill-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.6rem;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      display: inline-block;
+    }
+
+    /* Sections */
+    section {
+      padding: 3rem 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .section-head {
+      max-width: 720px;
+      margin-bottom: 1.75rem;
+    }
+
+    .section-label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 0.35rem;
+    }
+
+    h2 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.5rem, 3vw, 2rem);
+      letter-spacing: -0.02em;
+    }
+
+    .section-desc {
+      margin: 0;
+      color: var(--muted);
+      font-size: 1.02rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1.15rem;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 1.25rem;
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(16, 31, 63, 0.72), rgba(10, 20, 42, 0.9));
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.35rem 1.4rem;
+    }
+
+    .card h3 {
+      margin: 0 0 0.45rem;
+      font-size: 1.08rem;
+      color: var(--fg);
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .tag {
+      display: inline-block;
+      margin-bottom: 0.65rem;
+      padding: 0.18rem 0.55rem;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+
+    /* Comparison / Architecture highlight */
+    .split-banner {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 1.25rem;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.6rem;
+    }
+
+    .split-banner ul {
+      margin: 0.65rem 0 0;
+      padding-left: 1.2rem;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    .split-banner li {
+      margin-bottom: 0.45rem;
+    }
+
+    .split-banner strong {
+      color: var(--fg);
+    }
+
+    /* Code blocks */
+    pre {
+      margin: 0.85rem 0 0;
+      padding: 0.95rem 1.05rem;
+      background: #040812;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 0.86rem;
+      line-height: 1.55;
+      color: #d8f7ff;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .inline-code {
+      background: rgba(255, 255, 255, 0.07);
+      padding: 0.12rem 0.38rem;
+      border-radius: 5px;
+      font-size: 0.88em;
+      color: #dff8ff;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 2.25rem 0 3rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.15rem;
+    }
+
+    @media (max-width: 640px) {
+      .hero { padding: 3rem 0 2.5rem; }
+      .nav-links { gap: 0.85rem; font-size: 0.88rem; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="container nav">
+    <a class="brand" href="#top">
+      <svg width="30" height="30" viewBox="260 260 560 560" aria-hidden="true">
+        <circle cx="540" cy="540" r="245" fill="#0A1633" stroke="#0BEEF8" stroke-width="28"/>
+        <circle cx="540" cy="540" r="192" fill="#071026" stroke="#1592A6" stroke-width="10"/>
+        <circle cx="424" cy="424" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+        <circle cx="656" cy="424" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+        <circle cx="424" cy="656" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+        <circle cx="656" cy="656" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+        <circle cx="540" cy="540" r="106" fill="#0A1633" stroke="#0BEEF8" stroke-width="20"/>
+        <path fill="#0BEEF8" d="M512 484C504 479 494 485 494 495V585C494 595 504 601 512 596L594 549C602 544 602 536 594 531Z"/>
+      </svg>
+      <span>Sratim <span class="brand-he">סרטים</span></span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#why">Why Sratim</a>
+      <a href="#server">Server</a>
+      <a href="#client">Android &amp; TV</a>
+      <a href="#install">Get Started</a>
+      <a href="privacy_policy.html">Privacy</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="container hero">
+    <svg class="hero-logo" viewBox="260 260 560 560" role="img" aria-label="Sratim logo">
+      <circle cx="540" cy="540" r="245" fill="#0A1633" stroke="#0BEEF8" stroke-width="28"/>
+      <circle cx="540" cy="540" r="192" fill="#071026" stroke="#1592A6" stroke-width="10"/>
+      <path fill="#0A1633" stroke="#0BEEF8" stroke-width="16" stroke-linejoin="round" d="M 485 358 A 188 188 0 0 1 595 358 L 575 426 A 114 114 0 0 0 505 426 Z"/>
+      <path fill="#0A1633" stroke="#0BEEF8" stroke-width="16" stroke-linejoin="round" d="M 485 722 A 188 188 0 0 0 595 722 L 575 654 A 114 114 0 0 1 505 654 Z"/>
+      <path fill="#0A1633" stroke="#0BEEF8" stroke-width="16" stroke-linejoin="round" d="M 358 485 A 188 188 0 0 0 358 595 L 426 575 A 114 114 0 0 1 426 505 Z"/>
+      <path fill="#0A1633" stroke="#0BEEF8" stroke-width="16" stroke-linejoin="round" d="M 722 485 A 188 188 0 0 1 722 595 L 654 575 A 114 114 0 0 0 654 505 Z"/>
+      <circle cx="424" cy="424" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+      <circle cx="656" cy="424" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+      <circle cx="424" cy="656" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+      <circle cx="656" cy="656" r="33" fill="#0A1633" stroke="#0BEEF8" stroke-width="16"/>
+      <circle cx="540" cy="540" r="106" fill="#0A1633" stroke="#0BEEF8" stroke-width="20"/>
+      <path fill="#0BEEF8" d="M512 484C504 479 494 485 494 495V585C494 595 504 601 512 596L594 549C602 544 602 536 594 531Z"/>
+    </svg>
+
+    <span class="eyebrow">Self-Hosted Media Ecosystem</span>
+    <h1>Your Personal Cinema.<br>Zero Bloat. Pure Speed.</h1>
+    <p class="hero-sub">
+      <strong>Sratim</strong> pairs an ultra-lightweight media server written in <strong>pure Zig</strong>
+      (single static binary, zero external dependencies) with native <strong>Android</strong> and
+      <strong>Android TV / Google TV</strong> apps built for instant browsing and seamless playback.
+    </p>
+
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#install">Quick Install</a>
+      <a class="btn btn-secondary" href="https://github.com/borisgk/sratim" rel="noopener noreferrer">Server on GitHub</a>
+      <a class="btn btn-secondary" href="https://github.com/borisgk/sratim-android" rel="noopener noreferrer">Android &amp; TV App</a>
+      <a class="btn btn-secondary" href="https://t.me/sratimserver" rel="noopener noreferrer">Telegram Updates</a>
+    </div>
+
+    <div class="pill-strip">
+      <span class="pill"><span class="dot"></span> Single Static Binary</span>
+      <span class="pill"><span class="dot"></span> No FFmpeg or Database Server</span>
+      <span class="pill"><span class="dot"></span> Native Android &amp; Android TV</span>
+      <span class="pill"><span class="dot"></span> Zero Ads &amp; Zero Cloud Lock-In</span>
+      <span class="pill"><span class="dot"></span> MIT Open Source</span>
+    </div>
+  </div>
+
+  <!-- Why Sratim -->
+  <section id="why">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-label">What Makes Sratim Different</div>
+        <h2>Engineered from scratch for simplicity and speed</h2>
+        <p class="section-desc">
+          Traditional media servers require heavy container stacks, external databases, and FFmpeg pipelines.
+          Sratim eliminates the moving parts while keeping every feature you actually use every night.
+        </p>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <span class="tag">Zero Dependencies</span>
+          <h3>One Binary, Nothing Else</h3>
+          <p>
+            Written in pure Zig with zero C/libc runtime dependencies. No FFmpeg, no PostgreSQL or SQLite server,
+            no Docker required. Drop one static executable onto Linux, Raspberry Pi, macOS Apple Silicon, or Windows and run.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="tag">In-Process Streaming</span>
+          <h3>Native MKV Slicing &amp; Audio Transcoding</h3>
+          <p>
+            A custom Matroska parser slices video into fragmented MP4 (fMP4) on the fly with zero-copy video passthrough,
+            while pure-Zig decoders convert multi-channel <strong>AC-3, E-AC-3, and DTS</strong> audio to stereo AAC-LC right in memory.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="tag">Sub-Millisecond API</span>
+          <h3>In-Memory Catalog with WAL Durability</h3>
+          <p>
+            Libraries, metadata, credits, and watch progress live in fast embedded in-memory tables persisted via compact
+            JSON snapshots and write-ahead logging — making home screens and show pages feel instantaneous.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="tag">Non-Destructive &amp; Private</span>
+          <h3>Your Files Stay Untouched &amp; Yours</h3>
+          <p>
+            Sratim never deletes or modifies your media files on disk. There are no central accounts, no tracking servers,
+            and no bundled content — every byte stays between your server and your devices.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Server -->
+  <section id="server">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-label">Sratim Server (Pure Zig)</div>
+        <h2>Lightweight on your hardware, rich in your browser</h2>
+        <p class="section-desc">
+          Runs comfortably in a tiny memory footprint while serving a full responsive Web UI and a high-speed REST API
+          for mobile and TV clients.
+        </p>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <h3>Automatic TMDb Metadata &amp; Artwork</h3>
+          <p>
+            Automatically scans Movies, TV Shows, and Other libraries, fetching posters, backdrops, episode overviews,
+            and full cast &amp; crew filmographies with local library badges — plus on-demand local video thumbnail extraction.
+          </p>
+        </article>
+
+        <article class="card">
+          <h3>Natural Library Sorting</h3>
+          <p>
+            Ignores leading articles (<em>"The"</em>, <em>"A"</em>, <em>"An"</em>) so collections sort intuitively,
+            and lazily caches container probe metadata (duration &amp; audio tracks) for zero-disk-I/O show browsing.
+          </p>
+        </article>
+
+        <article class="card">
+          <h3>Multi-User &amp; Admin Panel</h3>
+          <p>
+            Per-user salted password authentication, independent Continue Watching and resume timestamps,
+            watch-time analytics, and a built-in Admin Panel to manage users, libraries, and storage metrics.
+          </p>
+        </article>
+
+        <article class="card">
+          <h3>Hardened API &amp; Scoped Playback Tokens</h3>
+          <p>
+            Modern Bearer token authentication, login brute-force throttling, authenticated artwork serving, and
+            short-lived HMAC-signed playback tokens scoped to individual movies or episodes.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Android & TV Client -->
+  <section id="client">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-label">Sratim Android &amp; Android TV</div>
+        <h2>Built natively for both your phone and your living room</h2>
+        <p class="section-desc">
+          Dedicated Jetpack Compose interfaces for phones, tablets, and Android TV / Google TV sharing one fast,
+          ExoPlayer / Media3-powered core.
+        </p>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <span class="tag">Zero-Typing Setup</span>
+          <h3>LAN Auto-Discovery &amp; Encrypted QR Pairing</h3>
+          <p>
+            Find a local Sratim server automatically on your Wi-Fi or Ethernet network, or set up your TV in seconds
+            by scanning a QR code from your phone — transferring credentials peer-to-peer over your LAN with ephemeral
+            <strong>ECDH P-256 + AES-256-GCM</strong> encryption.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="tag">Multi-Server</span>
+          <h3>Switch Servers in One Tap</h3>
+          <p>
+            Keep multiple home, family, or remote servers configured side by side with instant switching, strict
+            active-server isolation, and local credential encryption backed by the <strong>Android Keystore</strong>.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="tag">Smart Playback</span>
+          <h3>Resume Controls, Season Memory &amp; Up Next</h3>
+          <p>
+            Pick up exactly where you left off across devices with one-tap <em>Resume</em> or <em>Start Over</em>,
+            automatic last-watched season selection, multi-track audio switching, and a seamless <strong>Up Next</strong>
+            episode countdown.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="tag">Living Room Ready</span>
+          <h3>Google TV Home Screen Channels</h3>
+          <p>
+            Designed for effortless D-pad remote navigation with focus memory, crisp posters and backdrops,
+            and native Android TV / Google TV <strong>Continue Watching</strong> home screen channel integration.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Architecture Snapshot -->
+  <section>
+    <div class="container">
+      <div class="split-banner">
+        <div>
+          <div class="section-label">Server + Client Together</div>
+          <h2 style="margin-bottom: 0.4rem;">Designed as one cohesive system</h2>
+          <p class="section-desc">
+            Because the Zig server and Android clients are developed hand in hand, features land across Web,
+            Mobile, and Android TV with zero impedance mismatch.
+          </p>
+        </div>
+        <ul>
+          <li><strong>Consistent Watch State:</strong> Resume thresholds, watched badges, and Continue Watching stay synchronized across Web, Phone, and TV.</li>
+          <li><strong>Fast Seeking on fMP4 Streams:</strong> Custom server slicing paired with Media3 extractor handling makes scrubbing large MKV files responsive even over WAN.</li>
+          <li><strong>Play-Compliant Updates:</strong> Seamless Google Play In-App Updates on mobile and quiet GitHub Release update banners on Android TV.</li>
+          <li><strong>Cross-Compile Anywhere:</strong> Native Zig builds for <code class="inline-code">x86_64-linux</code>, <code class="inline-code">aarch64-linux</code> (Raspberry Pi), <code class="inline-code">aarch64-macos</code>, and <code class="inline-code">x86_64-windows</code>.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quick Install -->
+  <section id="install">
+    <div class="container">
+      <div class="section-head">
+        <div class="section-label">Get Started</div>
+        <h2>Up and running in under a minute</h2>
+        <p class="section-desc">
+          Install Sratim Server on Linux or macOS, point it at your movie and TV folders, and connect from your
+          browser, Android phone, or Android TV.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <span class="tag">Linux (systemd)</span>
+          <h3>Debian, Ubuntu, Arch &amp; Raspberry Pi</h3>
+          <p>Downloads the static release binary, creates <code class="inline-code">/etc/sratim/config.json</code>, and starts <code class="inline-code">sratim.service</code>:</p>
+          <pre><code>curl -fsSL https://raw.githubusercontent.com/borisgk/sratim/main/scripts/install.sh | sudo bash</code></pre>
+        </div>
+
+        <div class="card">
+          <span class="tag">macOS (Apple Silicon)</span>
+          <h3>Homebrew Background Service</h3>
+          <p>Install and run Sratim as a managed macOS service via Homebrew:</p>
+          <pre><code>brew tap borisgk/sratim
+brew install sratim
+brew services start sratim</code></pre>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 1.25rem;">
+        <span class="tag">Clients</span>
+        <h3>Web, Android &amp; Android TV</h3>
+        <p>
+          Open <code class="inline-code">http://&lt;your-server-ip&gt;:8000</code> in any desktop or mobile browser,
+          or install the native <strong>Sratim</strong> app for Android phones, tablets, and Android TV / Google TV
+          from <a href="https://github.com/borisgk/sratim-android/releases" rel="noopener noreferrer">GitHub Releases</a>
+          (and Google Play).
+        </p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="container footer-inner">
+    <div>
+      <strong>Sratim (סרטים)</strong> &middot; Created by Boris Kimel &middot; MIT License
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/borisgk/sratim" rel="noopener noreferrer">Server Source</a>
+      <a href="https://github.com/borisgk/sratim-android" rel="noopener noreferrer">Android Source</a>
+      <a href="https://t.me/sratimserver" rel="noopener noreferrer">Telegram</a>
+      <a href="privacy_policy.html">Privacy Policy</a>
+      <a href="tos.html">Terms of Service</a>
+      <a href="mailto:bgkimel@gmail.com">Contact</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
